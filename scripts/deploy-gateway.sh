@@ -13,8 +13,9 @@ fi
 
 node scripts/check-control-plane-release.js --gateway
 node scripts/check-control-plane-release.js
-npm run test:cp
+# Generated, gitignored engine assets must exist before the tests load them (clean worktrees).
 node scripts/sync-compress-assets.js
+npm run test:cp
 npm run test:gateway-e2e
 if [[ "${1:-}" == "--check" || "${1:-}" == "--dry-run" ]]; then
   echo "Gateway preflight passed (no authentication or deployment)."
