@@ -13,7 +13,62 @@ const {
   persistSubscription,
 } = require("./_lib/credit-topup");
 
+const pro = require("./_lib/pro-plan");
+
 module.exports.config = { api: { bodyParser: false } };
+
+/** Pro subscriptions only touch sc_pro* claims, never sc_plan / wallet / legacy meters. */
+async function applyProSubscription(stripe, sub, eventType) {
+  // Customer chose auto-renew off at checkout: apply it exactly once.
+  if (
+    sub.metadata?.auto_renew === "0" &&
+    !sub.cancel_at_period_end &&
+    (sub.status === "trialing" || sub.status === "active")
+  ) {
+    sub = await stripe.subscriptions.update(sub.id, {
+      cancel_at_period_end: true,
+      metadata: { ...sub.metadata, auto_renew: "off_applied" },
+    });
+  }
+  let userId = sub.metadata?.user_id;
+  if (!userId) {
+    const customer = await stripe.customers.retrieve(sub.customer);
+    userId = customer?.metadata?.user_id;
+  }
+  if (!userId) return;
+  const patch = pro.proClaimsFromSubscription(
+    eventType === "customer.subscription.deleted" ? { ...sub, status: "canceled" } : sub
+  );
+  const { initFirebaseAdmin } = require("./_lib/auth");
+  if (!initFirebaseAdmin()) throw new Error("Firebase admin not configured");
+  const { patchUserClaims } = require("./_lib/billing-ledger");
+  await patchUserClaims(userId, (live) => ({
+    ...live,
+    ...patch,
+    sc_customer_id: live.sc_customer_id || sub.customer || null,
+  }));
+  if (eventType === "customer.subscription.trial_will_end") {
+    await sendTrialEndingReminder(userId, sub).catch((err) =>
+      console.warn("trial reminder skipped:", err.message || err)
+    );
+  }
+}
+
+async function sendTrialEndingReminder(userId, sub) {
+  if (sub.cancel_at_period_end || sub.status !== "trialing") return;
+  const admin = require("firebase-admin");
+  const user = await admin.auth().getUser(userId);
+  if (!user.email) return;
+  const { sendTrialEndingEmail } = require("./_lib/mail");
+  await sendTrialEndingEmail({
+    email: user.email,
+    firstName: String(user.displayName || "").split(/\s+/)[0] || "",
+    trialEnd: sub.trial_end,
+    amountCents: sub.items?.data?.[0]?.price?.unit_amount,
+    discountPercent: sub.discount?.coupon?.percent_off || sub.discounts?.[0]?.coupon?.percent_off || 0,
+    idempotencyKey: `trial-ending-${sub.id}`,
+  });
+}
 
 /** Stripe events are small; refuse anything larger before concat. */
 const MAX_WEBHOOK_BYTES = 1024 * 1024; // 1 MiB
@@ -74,6 +129,14 @@ module.exports = async (req, res) => {
           break;
         }
 
+        if (kind === "pro_subscription" || session.metadata?.plan_id === pro.PRO.id) {
+          if (session.subscription) {
+            const sub = await stripe.subscriptions.retrieve(session.subscription);
+            await applyProSubscription(stripe, sub, event.type);
+          }
+          break;
+        }
+
         const userId = session.metadata?.user_id;
         const planId = session.metadata?.plan_id;
         if (userId && planId) {
@@ -104,9 +167,18 @@ module.exports = async (req, res) => {
         }
         break;
       }
+      case "customer.subscription.trial_will_end": {
+        const sub = event.data.object;
+        if (pro.isProSubscription(sub)) await applyProSubscription(stripe, sub, event.type);
+        break;
+      }
       case "customer.subscription.updated":
       case "customer.subscription.created": {
         const sub = event.data.object;
+        if (pro.isProSubscription(sub)) {
+          await applyProSubscription(stripe, sub, event.type);
+          break;
+        }
         const priceId = sub.items?.data?.[0]?.price?.id;
         let planId = sub.metadata?.plan_id || getPlanByPriceId(priceId)?.id || "free";
         if (planId === "free" && priceId) {
@@ -133,6 +205,10 @@ module.exports = async (req, res) => {
       }
       case "customer.subscription.deleted": {
         const sub = event.data.object;
+        if (pro.isProSubscription(sub)) {
+          await applyProSubscription(stripe, sub, event.type);
+          break;
+        }
         const customer = await stripe.customers.retrieve(sub.customer);
         const userId = sub.metadata?.user_id || customer.metadata?.user_id;
         if (userId) {

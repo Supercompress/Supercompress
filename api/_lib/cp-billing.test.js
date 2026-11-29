@@ -4,8 +4,10 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createCreditBilling } = require("./cp-billing");
 
-function fakeAccount(claims) {
-  const state = { claims: { ...claims } };
+// Existing gateway tests run as a live Pro account; the paywall has its own tests below.
+function fakeAccount(claims, { pro = true } = {}) {
+  const proClaims = pro ? { sc_pro: "active", sc_pro_end: Math.floor(Date.now() / 1000) + 86400 * 20 } : {};
+  const state = { claims: { ...proClaims, ...claims } };
   return {
     state,
     deps: {
@@ -19,6 +21,39 @@ function fakeAccount(claims) {
     },
   };
 }
+
+describe("gateway Pro paywall", () => {
+  it("rejects non-Pro accounts even with credits", async () => {
+    const { deps } = fakeAccount({ sc_credit_balance_usd: 10 }, { pro: false });
+    const b = createCreditBilling(deps);
+    await assert.rejects(b.hold("u1", 0.01), (e) => e.code === "pro_required" && e.status === 402);
+  });
+
+  it("accepts a trialing account with credits", async () => {
+    const { deps } = fakeAccount(
+      { sc_credit_balance_usd: 10, sc_pro: "trialing", sc_pro_end: Math.floor(Date.now() / 1000) + 3600 },
+      { pro: false }
+    );
+    const h = await createCreditBilling(deps).hold("u1", 0.01);
+    assert.ok(h.id);
+  });
+
+  it("rejects an expired trial", async () => {
+    const { deps } = fakeAccount(
+      { sc_credit_balance_usd: 10, sc_pro: "trialing", sc_pro_end: Math.floor(Date.now() / 1000) - 3 * 86400 },
+      { pro: false }
+    );
+    await assert.rejects(createCreditBilling(deps).hold("u1", 0.01), (e) => e.code === "pro_required");
+  });
+
+  it("comped accounts and SC_CP_REQUIRE_PRO=0 skip the paywall", async () => {
+    const comped = fakeAccount({ sc_credit_balance_usd: 10, sc_comped: true }, { pro: false });
+    assert.ok((await createCreditBilling(comped.deps).hold("u1", 0.01)).id);
+    const off = fakeAccount({ sc_credit_balance_usd: 10 }, { pro: false });
+    off.deps.env = { SC_CP_REQUIRE_PRO: "0" };
+    assert.ok((await createCreditBilling(off.deps).hold("u1", 0.01)).id);
+  });
+});
 
 describe("gateway credit billing", () => {
   it("rejects accounts with no prepaid credit (free keys cannot spend on models)", async () => {

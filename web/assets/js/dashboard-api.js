@@ -16,7 +16,7 @@ import {
   browserLocalPersistence,
   getAdditionalUserInfo,
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { createOnboardingController } from "./dashboard-onboarding.js?v=5";
+import { createOnboardingController } from "./dashboard-onboarding.js?v=6";
 
 const API_BASE = window.SC_API_BASE || "";
 const SESSION_KEY = "sc_dash_session";
@@ -1098,6 +1098,7 @@ async function loadSubscription() {
   if (!statusCard) return;
 
   try {
+    await syncProAfterCheckout();
     const sub = await apiFetch("/api/billing");
     lastBillingSub = sub;
     renderSubscription(sub);
@@ -1135,9 +1136,151 @@ function billingUsageState(sub = {}) {
   return { freeCap, used, payg, limitHit };
 }
 
+/* ── SuperCompress Pro (7-day free trial, auto-renew, cancel anytime) ── */
+
+function proMoney(n) {
+  const v = Number(n);
+  return `$${v % 1 ? v.toFixed(2) : v}`;
+}
+
+function proDate(iso) {
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime())
+    ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+    : "";
+}
+
+function proSaleEnd(iso) {
+  const d = new Date(new Date(iso).getTime() - 1000);
+  return Number.isFinite(d.getTime())
+    ? d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/Los_Angeles" })
+    : "";
+}
+
+function renderProCard(sub) {
+  const pro = sub.pro || { status: "none", active: false };
+  const offer = sub.pro_offer;
+  if (!offer && !pro.active) return "";
+  const sale = offer?.sale && offer.sale.active ? offer.sale : null;
+  const includedM = Math.round(Number(offer?.included_tokens || 1e8) / 1e6);
+
+  if (pro.active) {
+    const canceling = Boolean(sub.cancel_at_period_end) || pro.cancel_at_period_end;
+    const end = proDate(pro.period_end);
+    const line = pro.trialing
+      ? canceling
+        ? `Free trial, ends ${end}. Auto-renew is off, so you won't be charged.`
+        : `Free trial, ends ${end}. Then it renews automatically. Cancel before then and you won't be charged.`
+      : canceling
+        ? `Auto-renew is off. Pro stays on until ${end}.`
+        : `Renews ${end}. ${includedM}M compressed tokens a month included.`;
+    return `
+      <div class="dash-pro-card dash-pro-card--active">
+        <div class="dash-pro-card-copy">
+          <div class="dash-pro-card-kicker">${pro.trialing ? "Pro · free trial" : "Pro"}</div>
+          <p>${escapeHtml(line)}</p>
+        </div>
+        <div class="dash-pro-card-actions">
+          ${canceling
+            ? `<button type="button" class="btn-brand" id="btn-pro-reactivate">Turn auto-renew on</button>`
+            : `<button type="button" class="btn-brand dash-pro-btn-quiet" id="btn-pro-cancel">${pro.trialing ? "Cancel trial" : "Cancel Pro"}</button>`}
+        </div>
+      </div>`;
+  }
+
+  const trial = offer.trial_eligible !== false;
+  const price = sale
+    ? `<s>${proMoney(offer.price_usd)}</s> <strong>${proMoney(sale.price_usd)}/mo</strong> for ${sale.months} months`
+    : `<strong>${proMoney(offer.price_usd)}/mo</strong>`;
+  return `
+    <div class="dash-pro-card${sub.trial_required ? " dash-pro-card--required" : ""}" ${sub.trial_required ? 'role="alert"' : ""}>
+      <div class="dash-pro-card-copy">
+        <div class="dash-pro-card-kicker">${sale ? `Black Friday · ${sale.percent_off}% off Pro` : "SuperCompress Pro"}</div>
+        <h2>${trial ? `Try Pro free for ${offer.trial_days} days` : "Upgrade to Pro"}</h2>
+        <p>${includedM}M compressed tokens a month for every agent you run. ${trial ? "$0 today, then " : ""}${price}. Renews automatically, cancel anytime.${sale ? ` Ends ${escapeHtml(proSaleEnd(sale.ends_at))}.` : ""}</p>
+      </div>
+      <div class="dash-pro-card-actions">
+        <button type="button" class="btn-brand" id="btn-pro-start">${trial ? "Start free trial" : "Start Pro"}</button>
+      </div>
+    </div>`;
+}
+
+function bindProCard() {
+  $("btn-pro-start")?.addEventListener("click", handleStartProTrial);
+  $("btn-pro-cancel")?.addEventListener("click", () => handleProCancel(true));
+  $("btn-pro-reactivate")?.addEventListener("click", () => handleProCancel(false));
+}
+
+async function handleStartProTrial() {
+  const btn = $("btn-pro-start");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Opening checkout…";
+  }
+  try {
+    const data = await apiFetch("/api/billing", {
+      method: "POST",
+      body: JSON.stringify({ action: "start_pro_trial", return_to: "dashboard", source: "dashboard" }),
+    });
+    if (data?.url) {
+      window.location.href = data.url;
+      return;
+    }
+    throw new Error("Checkout did not return a link.");
+  } catch (err) {
+    alert(err?.message || "Could not start the trial. Try again.");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Start free trial";
+    }
+  }
+}
+
+async function handleProCancel(cancel) {
+  const pro = lastBillingSub?.pro || {};
+  if (cancel) {
+    const ok = confirm(
+      pro.trialing
+        ? "Cancel your free trial? You won't be charged, and Pro stays on until the trial ends."
+        : "Turn off auto-renew? Pro stays on until the end of this billing period."
+    );
+    if (!ok) return;
+  }
+  try {
+    const data = await apiFetch("/api/billing", {
+      method: "POST",
+      body: JSON.stringify({ action: cancel ? "cancel_pro" : "reactivate_pro" }),
+    });
+    if (data?.message) alert(data.message);
+  } catch (err) {
+    alert(err?.message || "Could not update Pro. Try Manage billing instead.");
+  }
+  loadSubscription();
+}
+
+/** Back from Pro Checkout on the dashboard: pull the new subscription in right away. */
+async function syncProAfterCheckout() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("pro") !== "started") return;
+    await apiFetch("/api/billing", { method: "POST", body: JSON.stringify({ action: "sync_pro" }) });
+    params.delete("pro");
+    params.delete("session_id");
+    const qs = params.toString();
+    window.history?.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+  } catch (_) {
+    /* webhook will catch up */
+  }
+}
+
 function renderPaygNudge(sub) {
   const banner = $("dash-payg-banner");
   if (!banner) return;
+  if (sub?.trial_required || sub?.pro?.active) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
   const { freeCap, used, payg, limitHit } = billingUsageState(sub);
 
   if (payg && !limitHit) {
@@ -1281,8 +1424,10 @@ function renderSubscription(sub) {
     ? (sub.cancel_at_period_end ? "cancels at period end" : (sub.status || "active"))
     : "free";
 
+  const trialRequired = Boolean(sub.trial_required);
   statusCard.innerHTML = `
-    ${limitHit ? `
+    ${renderProCard(sub)}
+    ${limitHit && !trialRequired ? `
       <div class="dash-paywall-lock" role="alert">
         <div class="dash-paywall-lock-kicker">Paywall</div>
         <h2>Compression is paused</h2>
@@ -1339,12 +1484,14 @@ function renderSubscription(sub) {
   `;
 
   $("btn-paywall-unlock")?.addEventListener("click", () => handleEnablePayg());
+  bindProCard();
   paintBillingUsageMeter(statusCard.querySelector(".dash-billing-usage-track"));
   // Update plan cards
   document.querySelectorAll(".dash-plan-card").forEach((card) => {
     const plan = card.dataset.plan;
     const isFreeCard = plan === "free";
     const isPaygCard = plan === "payg";
+    if (isFreeCard) card.classList.toggle("hidden", Boolean(sub.trial_required));
     card.classList.toggle("dash-plan-card--current", isFreeCard ? !payg : payg);
     const cta = card.querySelector(".dash-plan-cta");
     if (!cta) return;

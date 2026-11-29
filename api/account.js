@@ -274,6 +274,7 @@ async function handleConnectDevice(req, res) {
   try {
     const user = await verifyUser(req);
     const owner = await admin.auth().getUser(user.uid).catch(() => ({ uid: user.uid, customClaims: {} }));
+    require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
     const plan = getPlan(owner.customClaims?.sc_plan || "free");
     const key = await mintConnectKey(user.uid, plan.max_keys);
     const secret = key.secret || key.full_key || null;
@@ -327,6 +328,7 @@ async function handleUsage(req, res) {
       const user = await verifyUser(req);
       ownerUid = user.uid;
       owner = await admin.auth().getUser(user.uid);
+      require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
     }
 
     const { loadCodingAgentUsage, loadAgentPluginLink } = require("./_lib/store");
@@ -422,6 +424,7 @@ async function resolveOwnerFromReq(req) {
   }
   const user = await verifyUser(req);
   const owner = await admin.auth().getUser(user.uid);
+  require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
   return { uid: user.uid, owner, via: "firebase", key_prefix: null };
 }
 
@@ -891,6 +894,7 @@ module.exports = async (req, res) => {
       const { initFirebaseAdmin } = require("./_lib/auth");
       initFirebaseAdmin();
       const owner = await admin.auth().getUser(user.uid);
+      require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
       const claims = owner.customClaims || {};
       const onboard = require("./_lib/onboarding");
 

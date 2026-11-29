@@ -696,3 +696,94 @@
     transition: none;
   }
 }
+
+/* ── Pro trial paywall (onboarding last step) ── */
+.sc-onboard-plan {
+  border: 1px solid #0566ff;
+  box-shadow: inset 0 0 0 1px #0566ff;
+  background: rgba(5, 102, 255, 0.05);
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin: 0 0 14px;
+  text-align: left;
+}
+.sc-onboard-plan-price {
+  margin: 0 0 10px;
+  font-family: var(--sans);
+  font-size: 0.98rem;
+  color: #141820;
+}
+.sc-onboard-plan-price strong { font-weight: 600; }
+.sc-onboard-price-was {
+  text-decoration: line-through;
+  color: rgba(20, 24, 32, 0.45);
+}
+.sc-onboard-plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-family: var(--sans);
+  font-size: 0.86rem;
+  color: rgba(20, 24, 32, 0.78);
+}
+.sc-onboard-plan-list li { padding-left: 20px; position: relative; }
+.sc-onboard-plan-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.42em;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #0566ff;
+}
+.sc-onboard-plan-sale {
+  margin: 10px 0 0;
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #0566ff;
+}
+.sc-onboard-renew {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--sans);
+  font-size: 0.86rem;
+  color: #141820;
+  cursor: pointer;
+  margin: 0 0 4px;
+}
+.sc-onboard-renew input { width: 16px; height: 16px; accent-color: #0566ff; }
+
+/* ── Pro card (dashboard billing) ── */
+.dash-pro-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  border: 1px solid rgba(5, 102, 255, 0.35);
+  background: rgba(5, 102, 255, 0.05);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin: 0 0 16px;
+}
+.dash-pro-card--required { border-color: #0566ff; box-shadow: inset 0 0 0 1px #0566ff; }
+.dash-pro-card--active { background: #fff; border-color: rgba(20, 24, 32, 0.12); }
+.dash-pro-card-copy { min-width: 0; flex: 1 1 320px; }
+.dash-pro-card-kicker {
+  font-family: var(--sans);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #0566ff;
+  margin: 0 0 4px;
+}
+.dash-pro-card h2 { margin: 0 0 4px; font-size: 1.15rem; }
+.dash-pro-card p { margin: 0; font-size: 0.9rem; color: var(--text-body, rgba(20, 24, 32, 0.78)); }
+.dash-pro-card-actions { display: flex; gap: 8px; }
+.dash-pro-btn-quiet { background: var(--text-muted, #6b7280) !important; }
