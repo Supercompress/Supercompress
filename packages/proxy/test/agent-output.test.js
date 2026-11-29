@@ -89,3 +89,55 @@ test("a goto target keeps the code around that line", () => {
   for (const n of [555, 563, 590, 600]) assert.ok(out.compressed_text.includes(`${n}:        value_${n}`), String(n));
   assert.ok(out.compressed_text.length < input.length);
 });
+
+test("long test runs with no query drop passing lines and keep the failure", () => {
+  const lines = filler(200, (i) => ` PASS  src/components/Widget${i}.test.tsx (0.${i % 9}s)`);
+  lines.push(" FAIL  src/billing/invoice.test.ts", "  ● Invoice › applies the discount before tax", "    Expected: 90", "    Received: 99", "Tests:       1 failed, 800 passed, 801 total");
+  const input = lines.join("\n");
+  for (const query of ["", "why is the invoice test failing?"]) {
+    const out = compress(input, query);
+    assert.equal(out.selection_reason, "noise_filtered");
+    assert.ok(out.compressed_text.length < input.length / 5);
+    for (const needle of ["FAIL  src/billing/invoice.test.ts", "Expected: 90", "Received: 99", "1 failed, 800 passed"]) assert.ok(out.compressed_text.includes(needle), needle);
+    assert.ok(out.compressed_text.includes("199 more lines like the one above omitted"));
+  }
+});
+
+test("info logs with no query keep the error and its stack", () => {
+  const rows = filler(150, (i) => `2026-11-28T10:00:${String(i % 60).padStart(2, "0")}.120Z INFO  [http] GET /api/items/${i} 200 12ms`);
+  rows.splice(90, 0, "2026-11-28T10:01:30.442Z ERROR [payments] charge failed: card_declined", "    at chargeCustomer (/srv/app/payments.js:118:11)");
+  const input = rows.join("\n");
+  const out = compress(input, "");
+  assert.equal(out.selection_reason, "noise_filtered");
+  assert.ok(out.compressed_text.includes("ERROR [payments] charge failed: card_declined"));
+  assert.ok(out.compressed_text.includes("at chargeCustomer (/srv/app/payments.js:118:11)"));
+  assert.ok(out.compressed_text.length < input.length / 5);
+});
+
+test("a noise line the query names stays", () => {
+  const lines = filler(120, (i) => ` PASS  src/components/Widget${i}.test.tsx`);
+  const out = compress(lines.join("\n"), "did Widget57.test.tsx pass?");
+  assert.ok(out.compressed_text.includes("Widget57.test.tsx"));
+});
+
+test("ordinary text with no query still passes through", () => {
+  const input = filler(120, (i) => `The committee reviewed proposal ${i} and asked for a revised budget by Friday.`).join("\n");
+  const out = compress(input, "");
+  assert.equal(out.compressed_text, input);
+});
+
+test("package, build, JSON-log and k8s noise is cut and the failure kept", () => {
+  const cases = [
+    [filler(120, (i) => `npm http fetch GET 200 https://registry.npmjs.org/pkg-${i} 12ms (cache miss)`), "npm ERR! code ERESOLVE"],
+    [filler(200, (i) => `#8 ${i / 10} Downloading layer sha256:${(i * 7919).toString(16)}0000 ${i % 100}%`), "#12 ERROR: process did not complete successfully: exit code: 1"],
+    [filler(120, (i) => `{"level":"info","ts":"2026-11-29T10:00:${i % 60}Z","msg":"request ok","path":"/v1/x/${i}"}`), '{"level":"error","msg":"db timeout"}'],
+    [filler(120, (i) => `default   ${i}m   Normal   Pulled   pod/web-${i % 7}   Container image "web:1.4" already present`), "default   2m   Warning   BackOff   pod/worker-5d9   Back-off restarting failed container"],
+  ];
+  for (const [noise, failure] of cases) {
+    const input = [...noise, failure].join("\n");
+    const out = compress(input, "");
+    assert.equal(out.selection_reason, "noise_filtered", failure);
+    assert.ok(out.compressed_text.includes(failure), failure);
+    assert.ok(out.compressed_text.length < input.length / 5, failure);
+  }
+});

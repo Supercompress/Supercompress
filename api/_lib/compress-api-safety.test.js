@@ -10,6 +10,8 @@ let billed;
 let recordedUsage;
 let engineQuery;
 let dumpBudget;
+let fastOn = false;
+let adaptiveCalls = 0;
 let replay;
 let stores = 0;
 let wraps = 0;
@@ -32,7 +34,8 @@ const mocks = {
   },
   "../_lib/engine": {
     compress: (context, query, budget) => { engineQuery = query; dumpBudget = budget; return candidate; },
-    compressAdaptive: async (context, query) => { engineQuery = query; return candidate; },
+    compressAdaptive: async (context, query) => { engineQuery = query; adaptiveCalls++; return candidate; },
+    fastEngineEnabled: () => fastOn,
     compressCCR: async (context, query) => { engineQuery = query; return candidate; },
     storeCcrBlocks: async () => { stores++; return { stored, stored_hashes: [], full_stored: stored }; },
     wrapCompressedForCache: () => { wraps++; return { wrapped }; },
@@ -189,4 +192,23 @@ test("API forwards raw dump mode without inventing a query", async () => {
   }
   await request(context, { query: "Preserve specific findings" });
   assert.equal(engineQuery, "Preserve specific findings");
+});
+
+test("with the Fast engine, dump mode runs Fast with no query instead of the fixed-ratio compiler", async () => {
+  const context = Array(100).fill("evidence").join(" ");
+  candidate = { compressed_text: Array(50).fill("evidence").join(" ") };
+  fastOn = true;
+  try {
+    for (const query of [undefined, "", "Summarize this context."]) {
+      dumpBudget = undefined;
+      const before = adaptiveCalls;
+      const body = await request(context, { query });
+      assert.equal(adaptiveCalls, before + 1);
+      assert.equal(engineQuery, "");
+      assert.equal(dumpBudget, undefined, "fixed-ratio compiler not used");
+      assert.equal(body.query_mode, "dump");
+    }
+  } finally {
+    fastOn = false;
+  }
 });
