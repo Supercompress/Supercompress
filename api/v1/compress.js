@@ -8,7 +8,7 @@ const { enforceRateLimits } = require("../_lib/rate-limit-durable");
 const { bearerToken } = require("../_lib/auth");
 const { KEY_PREFIX } = require("../_lib/keys");
 const { authenticateKey, recordUsage } = require("../_lib/firebase-key-store");
-const { compress, compressAdaptive, compressCCR, storeCcrBlocks, wrapCompressedForCache } = require("../_lib/engine");
+const { compress, compressAdaptive, compressCCR, storeCcrBlocks, wrapCompressedForCache, fastEngineEnabled } = require("../_lib/engine");
 const { enforceCompressionSafety } = require("../_lib/compression-safety");
 const { attachCompressionQuota } = require("../_lib/compression-quota");
 const {
@@ -482,7 +482,12 @@ module.exports = async (req, res) => {
       await (ccr
         ? compressCCR(context, query)
         : dumpMode
-          ? { ...compress(context, query, DUMP_KEEP_RATIO), mode: "dump" }
+          // No task to anchor on. Fast keeps every line that matters (errors, failures,
+          // summaries) and only drops passing-test/log/progress noise, or passes through.
+          // The legacy dump compiler cuts to a fixed ratio and can drop the failing line.
+          ? (fastEngineEnabled()
+            ? compressAdaptive(context, "")
+            : { ...compress(context, query, DUMP_KEEP_RATIO), mode: "dump" })
           : compressAdaptive(context, query))
     );
     const latencyMs = Math.max(0, Date.now() - compressStarted);
