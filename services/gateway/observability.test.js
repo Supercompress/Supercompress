@@ -37,7 +37,8 @@ function okProvider({ usage = { input_tokens: 1000, output_tokens: 100 }, provid
 }
 
 function fakeBilling(balance, extraClaims = {}) {
-  const state = { claims: { sc_credit_balance_usd: balance, ...extraClaims } };
+  // Pro is required for the gateway (PR #335); these tests are about credits, so the account has it.
+  const state = { claims: { sc_credit_balance_usd: balance, sc_pro: "active", ...extraClaims } };
   const billing = createCreditBilling({
     env: {},
     claimsLedger: () => true,
