@@ -457,7 +457,18 @@ async function revokeKey(ownerUid, keyUid) {
   throw err;
 }
 
+/** Post-paywall signups are flagged on the owner so every allowance check sees them. */
 async function authenticateKey(secret) {
+  const result = await authenticateKeyInner(secret);
+  try {
+    require("./pro-plan").applyPaywallCohort(result?.owner);
+  } catch (err) {
+    console.warn("paywall cohort check skipped:", err.message || err);
+  }
+  return result;
+}
+
+async function authenticateKeyInner(secret) {
   if (!secret?.startsWith(KEY_PREFIX)) {
     const err = new Error("Invalid API key");
     err.status = 401;
@@ -611,6 +622,7 @@ async function recordUsage(keyRec, owner, compressed, opts = {}) {
           try {
             const fresh = await auth().getUser(owner.uid);
             owner.customClaims = fresh.customClaims || owner.customClaims;
+            require("./pro-plan").applyPaywallCohort(owner, { persist: false });
           } catch (_) {}
           applied = await applyUsageAndBurn({
             uid: owner.uid,

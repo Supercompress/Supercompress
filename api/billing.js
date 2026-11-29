@@ -8,6 +8,9 @@
  *   { action: "update_credit_settings", credit_limit_usd?, auto_recharge? }
  *   { action: "reconcile_checkout", session_id } → apply paid credit session (webhook fallback)
  *   { action: "portal" } | { action: "cancel" | "reactivate" }
+ *   { action: "start_pro_trial", return_to?: "onboarding" | "dashboard" }
+ *       → Pro subscription Checkout: 7-day free trial (card required, auto-renews,
+ *         cancel anytime) + the sale coupon while the sale is running
  */
 const { json } = require("./_lib/http");
 const { newCustomerOffer, newCustomerBonusUsd } = require("./_lib/new-customer-offer");
@@ -39,6 +42,7 @@ const {
   reconcileOutstandingCreditCheckouts,
 } = require("./_lib/credit-topup");
 const { loadStore, mutateStore } = require("./_lib/store");
+const pro = require("./_lib/pro-plan");
 
 const BASE_URL = "https://www.supercompress.dev";
 
@@ -124,6 +128,7 @@ async function handleGet(req, res, user) {
   const store = await loadStoreOrEmpty();
   initFirebaseAdmin();
   let owner = await admin.auth().getUser(user.uid).catch(() => ({ uid: user.uid, customClaims: {} }));
+  pro.applyPaywallCohort(owner);
   let claims = owner.customClaims || {};
 
   // Self-heal paid Checkout that never credited (webhook / Firestore outage).
@@ -141,6 +146,7 @@ async function handleGet(req, res, user) {
       });
       if (healed.applied > 0) {
         owner = await admin.auth().getUser(user.uid);
+        pro.applyPaywallCohort(owner, { persist: false });
         claims = owner.customClaims || {};
         console.log(
           `billing GET healed ${healed.applied} credit session(s) for ${user.uid}; balance=$${healed.credit_balance_usd}`
@@ -257,9 +263,16 @@ async function handleGet(req, res, user) {
     customer_id: claims.sc_customer_id || sub?.stripe_customer_id,
   });
 
+  const proInfo = pro.proSummary(claims);
+  const trialRequired = pro.requiresProTrial(claims) && !(creditBalance > 0);
+  const limitReached = !isComped(claims) && !legacyMetered && freeRemaining === 0 && !(creditBalance > 0);
+
   return json(res, 200, {
-    plan: plan.id,
-    plan_name: plan.name,
+    plan: proInfo.active ? pro.PRO.id : plan.id,
+    plan_name: proInfo.active ? (proInfo.trialing ? "Pro (free trial)" : "Pro") : plan.name,
+    pro: proInfo,
+    pro_offer: pro.proOffer(claims),
+    trial_required: trialRequired,
     status: sub?.status || (payg ? "active" : "active"),
     free_tokens_per_month: freeCap,
     free_tokens_remaining: freeRemaining,
@@ -273,8 +286,8 @@ async function handleGet(req, res, user) {
     billable_tokens: billable,
     overage_millions: overageMillions(tokensUsedThisPeriod),
     estimated_overage_usd: overageUsd,
-    usage_pct: FREE_TOKENS_PER_MONTH > 0
-      ? Math.min(100, Math.round((Math.min(tokensUsedThisPeriod, FREE_TOKENS_PER_MONTH) / FREE_TOKENS_PER_MONTH) * 10000) / 100)
+    usage_pct: freeCap > 0
+      ? Math.min(100, Math.round((Math.min(tokensUsedThisPeriod, freeCap) / freeCap) * 10000) / 100)
       : 0,
     period_start: periodStart.toISOString(),
     period_end: sub?.current_period_end
@@ -294,11 +307,25 @@ async function handleGet(req, res, user) {
     default_credit_limit_usd: DEFAULT_CREDIT_LIMIT_USD,
     min_credit_limit_usd: MIN_CREDIT_LIMIT_USD,
     max_credit_limit_usd: MAX_CREDIT_LIMIT_USD,
-    limit_reached: !isComped(claims) && !legacyMetered && freeRemaining === 0 && !(creditBalance > 0),
+    limit_reached: limitReached,
     new_customer_offer: newCustomerOffer(owner),
     upgrade_url: "https://www.supercompress.dev/dashboard#billing",
-    paywall:
-      !isComped(claims) && !legacyMetered && freeRemaining === 0 && !(creditBalance > 0)
+    paywall: trialRequired
+      ? {
+          title: "Start your 7-day free trial",
+          detail: "SuperCompress Pro includes 100M compressed tokens a month. Free for 7 days, then it renews monthly. Cancel anytime in Billing.",
+          cta: "Start free trial",
+          price: "$10/mo after trial",
+          action: "start_pro_trial",
+        }
+      : limitReached && proInfo.active
+        ? {
+            title: "Pro tokens used for this month",
+            detail: "You've used the tokens included with Pro this month. Add prepaid credits to keep compressing at $0.10 / 1M.",
+            cta: "Add credits",
+            price: "$0.10 / 1M tokens",
+          }
+      : limitReached
         ? {
             title: "Compression paused — free allowance used",
             detail: "You've used your free 1M tokens this month. Add prepaid credits to resume ($10 minimum).",
@@ -399,6 +426,145 @@ async function startCreditCheckout(req, res, user, body, existingSub, stripeBill
   });
 }
 
+const PRO_RETURN_PATHS = { onboarding: "/onboard", dashboard: "/dashboard" };
+
+/** Pro subscription Checkout: 7-day trial (card required, auto-renew on) + sale coupon. */
+async function startProCheckout(res, user, body, existingSub, stripeBilling) {
+  initFirebaseAdmin();
+  const owner = await admin.auth().getUser(user.uid);
+  pro.applyPaywallCohort(owner);
+  const claims = owner.customClaims || {};
+  if (pro.isProActive(claims)) {
+    return json(res, 409, { detail: "Pro is already active on this account.", already: true, pro: pro.proSummary(claims) });
+  }
+
+  const stripe = getStripe();
+  const customerId = await ensureCustomer(user, existingSub, stripeBilling);
+  try {
+    await patchCreditClaims(user.uid, { sc_customer_id: customerId });
+  } catch (err) {
+    console.warn("pro checkout customer claim patch skipped:", err.message || err);
+  }
+
+  // One trial per account: also respect a Pro subscription Stripe already knows about.
+  let trialEligible = pro.trialEligible(claims);
+  if (trialEligible) {
+    try {
+      const prior = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
+      if (prior.data.some((s) => pro.isProSubscription(s) && (s.trial_start || s.status !== "incomplete_expired"))) {
+        trialEligible = false;
+      }
+    } catch (err) {
+      console.warn("pro trial history lookup skipped:", err.message || err);
+    }
+  }
+
+  const priceId = await pro.ensureProPrice(stripe);
+  const sale = pro.saleState();
+  let couponId = null;
+  if (sale.active) {
+    try {
+      couponId = await pro.ensureSaleCoupon(stripe, sale);
+    } catch (err) {
+      console.warn("sale coupon unavailable:", err.message || err);
+    }
+  }
+
+  const returnPath = PRO_RETURN_PATHS[body.return_to] || PRO_RETURN_PATHS.dashboard;
+  // Auto-renew is on unless the customer explicitly turned it off; then the webhook sets
+  // cancel_at_period_end once (they can turn it back on from Billing).
+  const autoRenew = !(body.auto_renew === false || body.auto_renew === "false");
+  const metadata = {
+    user_id: user.uid,
+    plan_id: pro.PRO.id,
+    kind: "pro_subscription",
+    sale_id: couponId ? sale.id : "",
+    auto_renew: autoRenew ? "1" : "0",
+  };
+  const session = await stripe.checkout.sessions.create({
+    mode: "subscription",
+    customer: customerId,
+    client_reference_id: user.uid,
+    line_items: [{ price: priceId, quantity: 1 }],
+    ...(couponId ? { discounts: [{ coupon: couponId }] } : { allow_promotion_codes: true }),
+    payment_method_collection: "always",
+    subscription_data: {
+      metadata,
+      description: "SuperCompress Pro",
+      ...(trialEligible
+        ? {
+            trial_period_days: pro.PRO.trial_days,
+            trial_settings: { end_behavior: { missing_payment_method: "cancel" } },
+          }
+        : {}),
+    },
+    metadata,
+    custom_text: {
+      submit: {
+        message: trialEligible
+          ? `Free for ${pro.PRO.trial_days} days. Then ${couponId ? `$${sale.price_usd.toFixed(2)}/month for ${sale.months} months, then ` : ""}$${pro.PRO.price_usd}/month. Renews automatically. Cancel anytime in Billing before the trial ends and you won't be charged.`
+          : `${couponId ? `$${sale.price_usd.toFixed(2)}/month for ${sale.months} months, then ` : ""}$${pro.PRO.price_usd}/month. Renews automatically. Cancel anytime in Billing.`,
+      },
+    },
+    success_url: `${BASE_URL}${returnPath}?pro=started&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${BASE_URL}${returnPath}?pro=canceled`,
+  });
+
+  return json(res, 200, {
+    url: session.url,
+    session_id: session.id,
+    trial_days: trialEligible ? pro.PRO.trial_days : 0,
+    sale: couponId ? sale : null,
+    auto_renew: autoRenew,
+  });
+}
+
+/** Pull the Pro subscription from Stripe into claims (webhook fallback on the success page). */
+async function syncProFromStripe(user, customerId) {
+  if (!customerId) return null;
+  const stripe = getStripe();
+  const subs = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
+  const live = subs.data
+    .filter((s) => pro.isProSubscription(s))
+    .sort((a, b) => Number(b.created || 0) - Number(a.created || 0))[0];
+  if (!live) return null;
+  const patch = pro.proClaimsFromSubscription(live);
+  await patchCreditClaims(user.uid, { ...patch, sc_customer_id: customerId });
+  return { sub: live, patch };
+}
+
+async function setProCancel(res, user, cancel) {
+  initFirebaseAdmin();
+  const owner = await admin.auth().getUser(user.uid);
+  const claims = owner.customClaims || {};
+  const subId = claims.sc_pro_sub;
+  if (!subId) return null;
+  const stripe = getStripe();
+  const updated = await stripe.subscriptions.update(subId, { cancel_at_period_end: Boolean(cancel) });
+  const patch = pro.proClaimsFromSubscription(updated);
+  await patchCreditClaims(user.uid, patch);
+  const endUnix = updated.status === "trialing" && updated.trial_end
+    ? updated.trial_end
+    : (updated.current_period_end || updated.items?.data?.[0]?.current_period_end);
+  const endIso = endUnix ? new Date(endUnix * 1000).toISOString() : null;
+  const endLabel = endIso
+    ? new Date(endIso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+    : "the end of this period";
+  const trialing = updated.status === "trialing";
+  json(res, 200, {
+    status: cancel ? "canceled" : updated.status,
+    plan: pro.PRO.id,
+    cancel_at_period_end: Boolean(updated.cancel_at_period_end),
+    current_period_end: endIso,
+    message: cancel
+      ? trialing
+        ? `Trial canceled. You won't be charged. Pro stays on until ${endLabel}.`
+        : `Pro won't renew. It stays on until ${endLabel}.`
+      : "Pro will renew automatically.",
+  });
+  return true;
+}
+
 /* ── POST: create checkout or portal session ── */
 async function handlePost(req, res, user) {
   const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
@@ -418,6 +584,23 @@ async function handlePost(req, res, user) {
       : "free",
     status: stripeBilling.subscription?.status || "active",
   } : null);
+
+  if (body.action === "start_pro_trial" || body.action === "start_pro") {
+    return startProCheckout(res, user, body, existingSub, stripeBilling);
+  }
+
+  if (body.action === "sync_pro") {
+    const customerId = existingSub?.stripe_customer_id
+      || (await admin.auth().getUser(user.uid).catch(() => null))?.customClaims?.sc_customer_id;
+    const synced = await syncProFromStripe(user, customerId);
+    return json(res, 200, { pro: synced ? pro.proSummary(synced.patch) : pro.proSummary({}) });
+  }
+
+  if (body.action === "cancel_pro" || body.action === "reactivate_pro") {
+    const handled = await setProCancel(res, user, body.action === "cancel_pro");
+    if (handled) return;
+    return json(res, 400, { detail: "No Pro subscription on this account." });
+  }
 
   if (body.action === "reconcile_checkout") {
     const sessionId = String(body.session_id || "").trim();
@@ -492,6 +675,13 @@ async function handlePost(req, res, user) {
       credit_balance_usd: roundUsd(next.sc_credit_balance_usd || 0),
       message: "Credit settings updated.",
     });
+  }
+
+  if (body.action === "cancel" || body.action === "reactivate") {
+    const ownerForPro = await admin.auth().getUser(user.uid).catch(() => null);
+    if (ownerForPro?.customClaims?.sc_pro_sub && body.plan !== "payg") {
+      if (await setProCancel(res, user, body.action === "cancel")) return;
+    }
   }
 
   if (body.action === "cancel") {

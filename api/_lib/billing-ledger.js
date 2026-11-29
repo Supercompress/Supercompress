@@ -241,14 +241,25 @@ function planUsageBurn(ledger, { tokensIn, tokensOut, tokensSaved, claims = {} }
   if (!comped && !legacy && !wallet) {
     const freeCap = freeAllowance(claims);
     if (prevTokensIn >= freeCap || nextTokensIn > freeCap) {
+      const { requiresProTrial, isProActive } = require("./pro-plan");
+      const needsTrial = requiresProTrial(claims);
+      const pro = isProActive(claims);
+      const message = needsTrial
+        ? "Start your 7-day free trial of SuperCompress Pro to compress: https://www.supercompress.dev/dashboard#billing"
+        : pro
+          ? `Pro's ${freeCap.toLocaleString()} included tokens are used for this month. Add credits to keep going.`
+          : `Free ${freeCap.toLocaleString()} token allowance exhausted this month.`;
+      // Same code as before so existing CLI/MCP paywall handling keeps working.
       throw billingError(
         "free_quota_exhausted",
-        `Free ${freeCap.toLocaleString()} token allowance exhausted this month.`,
+        message,
         {
           payload: {
             ok: false,
+            ...(needsTrial || pro ? { detail: message } : {}),
             paywall: true,
             code: "free_quota_exhausted",
+            reason: needsTrial ? "trial_required" : pro ? "pro_included_used" : "free_used",
             tokens_used: prevTokensIn,
             free_tokens: freeCap,
             upgrade_url: "https://www.supercompress.dev/dashboard#billing",

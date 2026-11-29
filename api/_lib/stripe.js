@@ -52,8 +52,17 @@ function onboardBonusTokens() {
   return 0;
 }
 
-/** Free allowance excludes retired promotional bonuses. */
-function freeAllowance() {
+/**
+ * Monthly tokens before credits are burned. Retired promotional bonuses are excluded.
+ *   Pro (trial or paid)            → Pro included tokens (trial: smaller trial allowance)
+ *   post-paywall account, no Pro   → 0 (hard paywall: start the free trial)
+ *   everyone else (grandfathered)  → 1M free
+ */
+function freeAllowance(claims = {}) {
+  const pro = require("./pro-plan");
+  const included = pro.proIncludedTokens(claims);
+  if (included != null) return included;
+  if (pro.requiresProTrial(claims)) return 0;
   return FREE_TOKENS_PER_MONTH;
 }
 

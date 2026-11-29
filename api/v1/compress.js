@@ -90,6 +90,54 @@ async function enforceUsageLimit(owner) {
   };
 
   const throwFreePaywall = (tokensUsedThisPeriod) => {
+    const proPlan = require("../_lib/pro-plan");
+    if (proPlan.requiresProTrial(claims)) {
+      // New account after the paywall: no free allowance, no "you're paused" email.
+      const err = new Error(
+        `PAYWALL: Start your 7-day free trial of SuperCompress Pro to compress. ${upgradeUrl}`
+      );
+      err.status = 402;
+      err.code = "free_quota_exhausted";
+      err.paywall = true;
+      err.payload = {
+        ok: false,
+        paywall: true,
+        code: "free_quota_exhausted",
+        reason: "trial_required",
+        title: "Start your 7-day free trial",
+        detail: "SuperCompress Pro includes 100M compressed tokens a month. Free for 7 days, then it renews monthly. Cancel anytime in Billing.",
+        tokens_used: tokensUsedThisPeriod,
+        free_tokens: 0,
+        price: "$10/mo after trial",
+        cta: "Start free trial",
+        upgrade_url: upgradeUrl,
+        action: "open_billing",
+      };
+      throw err;
+    }
+    if (proPlan.isProActive(claims)) {
+      const err = new Error(
+        `PAYWALL: Pro's included tokens are used for this month. Add credits to keep compressing at $0.10 per 1M. ${upgradeUrl}`
+      );
+      err.status = 402;
+      err.code = "free_quota_exhausted";
+      err.paywall = true;
+      err.payload = {
+        ok: false,
+        paywall: true,
+        code: "free_quota_exhausted",
+        reason: "pro_included_used",
+        title: "Pro tokens used for this month",
+        detail: "Add prepaid credits to keep compressing at $0.10 per 1M tokens.",
+        tokens_used: tokensUsedThisPeriod,
+        free_tokens: freeCap,
+        price: "$0.10 / 1M tokens",
+        cta: "Add credits",
+        upgrade_url: upgradeUrl,
+        action: "open_billing",
+      };
+      throw err;
+    }
     notifyIfPowerUser(tokensUsedThisPeriod);
     try {
       // Once-per-month "you're paused, add credits" email — the power-user

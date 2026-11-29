@@ -10,6 +10,7 @@ function powerQuotaCandidate(user, month) {
   if (!email.includes("@") || /noreply|@example\.com$|\.example$|sc\.test\./i.test(email)) return null;
   const claims = user.customClaims || {};
   if (claims.sc_unsub || isComped(claims) || isLegacyMetered(claims) || Number(claims.sc_credit_balance_usd || 0) > 0) return null;
+  if (claims.sc_paywall === 1 || claims.sc_paywall === true || require("./pro-plan").isProActive(claims)) return null;
   if (claims[POWER_QUOTA_MAIL_CLAIM] === month || claims.sc_quota_mail === month) return null;
   const usage = claims.sc_usage || {};
   if (claims.sc_power_mail !== "sent" && Number(usage.tokens_in || 0) < 1_000_000) return null;

@@ -1,6 +1,7 @@
 /**
  * Signup onboarding (full page) + power-user celebrate (dashboard overlay).
- * Skippable setup and prepaid credit checkout.
+ * Skippable setup, then the last step: SuperCompress Pro 7-day free trial
+ * (auto-renew on by default, cancel anytime). Prepaid credits stay available.
  */
 
 const HEARD = [
@@ -52,7 +53,9 @@ export function createOnboardingController({
 } = {}) {
   let root = null;
   let state = null;
-  let step = 1; // 1 = heard, 2 = quests, 3 = paywall
+  let step = 1; // 1 = heard, 2 = quests, 3 = paywall (Pro trial), 4 = prepaid credits
+  let billing = null; // GET /api/billing (pro_offer, trial_required)
+  let autoRenew = true;
   let selectedHeard = null;
   let mode = "onboard"; // onboard | celebrate | plugin
   let payPack = 10; // 10 | 20 | "custom"
@@ -183,6 +186,9 @@ export function createOnboardingController({
         // After free-credit quests, soft-gate on the paywall (continue free lives there).
         goPaywall();
         return;
+      } else if (mode === "onboard" && step === 4) {
+        goPaywall();
+        return;
       } else if (mode === "onboard" && step === 3) {
         await continueFree();
         return;
@@ -195,12 +201,53 @@ export function createOnboardingController({
     close();
   }
 
-  function goPaywall() {
+  async function loadBilling() {
+    if (billing || !apiFetch) return billing;
+    try {
+      billing = await apiFetch("/api/billing");
+    } catch (err) {
+      console.warn("billing status failed", err);
+      billing = null;
+    }
+    return billing;
+  }
+
+  async function goPaywall() {
     mode = "onboard";
     step = 3;
     checkoutBusy = false;
     checkoutError = "";
     render();
+    if (!billing) {
+      await loadBilling();
+      if (step === 3) render();
+    }
+  }
+
+  function goCredits() {
+    mode = "onboard";
+    step = 4;
+    checkoutBusy = false;
+    checkoutError = "";
+    render();
+  }
+
+  function money(n) {
+    const v = Number(n);
+    return `$${v % 1 ? v.toFixed(2) : v}`;
+  }
+
+  function trialEndLabel(days) {
+    const d = new Date(Date.now() + days * 86400000);
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  }
+
+  function saleEndLabel(iso) {
+    const d = new Date(iso);
+    if (!Number.isFinite(d.getTime())) return "";
+    // Sale ends at midnight PT; show the last full day.
+    const last = new Date(d.getTime() - 1000);
+    return last.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
   }
 
   function selectedCheckoutUsd() {
@@ -256,7 +303,7 @@ export function createOnboardingController({
       </div>
       <p class="sc-onboard-kicker">Optional setup</p>
       <h1 class="sc-onboard-title" id="sc-onboard-title">Connect with SuperCompress</h1>
-      <p class="sc-onboard-lead">Install the plugin or follow project updates. Your free allowance is <strong>1M tokens per month</strong>. Skip anytime.</p>
+      <p class="sc-onboard-lead">Install the plugin or follow project updates. Skip anytime.</p>
       <div class="sc-onboard-grid">${rows}</div>
       <div class="sc-onboard-actions">
         <button type="button" class="sc-onboard-skip" data-act="skip">Skip for now</button>
@@ -266,12 +313,78 @@ export function createOnboardingController({
   }
 
   function renderPaywall() {
+    const offer = billing?.pro_offer || {
+      price_usd: 10,
+      trial_days: 7,
+      trial_tokens: 25000000,
+      included_tokens: 100000000,
+      trial_eligible: true,
+      sale: null,
+    };
+    const hard = Boolean(billing?.trial_required);
+    const sale = offer.sale && offer.sale.active ? offer.sale : null;
+    const trial = offer.trial_eligible !== false;
+    const days = offer.trial_days || 7;
+    const includedM = Math.round((offer.included_tokens || 1e8) / 1e6);
+    const trialM = Math.round((offer.trial_tokens || 2.5e7) / 1e6);
+    const thenPrice = sale
+      ? `<span class="sc-onboard-price-was">${money(offer.price_usd)}</span> <strong>${money(sale.price_usd)}/mo</strong> for ${sale.months} months, then ${money(offer.price_usd)}/mo`
+      : `<strong>${money(offer.price_usd)}/mo</strong>`;
+    const renewCopy = trial
+      ? autoRenew
+        ? `Renews automatically on ${trialEndLabel(days)}. Cancel anytime in Billing before then and you won't be charged.`
+        : `Pro will stop on ${trialEndLabel(days)} and you won't be charged. You can turn auto-renew back on in Billing.`
+      : autoRenew
+        ? "Renews monthly. Cancel anytime in Billing."
+        : "Pro will stop at the end of the first month. You can turn auto-renew back on in Billing.";
+    const cta = checkoutBusy
+      ? "Opening checkout…"
+      : trial
+        ? `Start ${days}-day free trial →`
+        : `Start Pro · ${money(sale ? sale.price_usd : offer.price_usd)}/mo →`;
+    return `
+      <div class="sc-onboard-steps" aria-hidden="true">
+        <span class="sc-onboard-step-dot is-on"></span>
+        <span class="sc-onboard-step-dot is-on"></span>
+        <span class="sc-onboard-step-dot is-on"></span>
+      </div>
+      <p class="sc-onboard-kicker">${sale ? `Black Friday · ${sale.percent_off}% off` : "Last step"}</p>
+      <h1 class="sc-onboard-title" id="sc-onboard-title">${trial ? `Try SuperCompress Pro free for ${days} days` : "Unlock SuperCompress Pro"}</h1>
+      <p class="sc-onboard-lead">Your agent reads less noise and keeps what matters, like errors and failing tests.</p>
+      <div class="sc-onboard-plan" role="group" aria-label="SuperCompress Pro">
+        <p class="sc-onboard-plan-price">${trial ? `<strong>$0 today</strong> · then ` : ""}${thenPrice}</p>
+        <ul class="sc-onboard-plan-list">
+          <li>${includedM}M compressed tokens every month${trial ? ` (${trialM}M during the trial)` : ""}</li>
+          <li>Claude Code, Cursor, Codex, MCP and your own apps</li>
+          <li>Keeps errors and failing tests, drops the noise</li>
+          <li>Extra usage from prepaid credits at $0.10 / 1M</li>
+        </ul>
+        ${sale ? `<p class="sc-onboard-plan-sale">Sale price locked in if you start by ${escapeHtml(saleEndLabel(sale.ends_at))}.</p>` : ""}
+      </div>
+      <label class="sc-onboard-renew">
+        <input type="checkbox" id="sc-onboard-autorenew" ${autoRenew ? "checked" : ""} />
+        <span>Auto-renew</span>
+      </label>
+      <p class="sc-onboard-pay-hint">${renewCopy}</p>
+      ${checkoutError ? `<p class="sc-onboard-pay-error" role="alert">${escapeHtml(checkoutError)}</p>` : ""}
+      <div class="sc-onboard-actions sc-onboard-actions--stack">
+        <button type="button" class="sc-onboard-btn" data-act="start-trial" ${checkoutBusy ? "disabled" : ""}>${cta}</button>
+        ${
+          hard
+            ? `<button type="button" class="sc-onboard-skip" data-act="to-credits">Prefer pay-as-you-go? Add prepaid credits</button>`
+            : `<button type="button" class="sc-onboard-skip sc-onboard-skip--emph" data-act="continue-free">Continue with my current plan</button>`
+        }
+      </div>
+    `;
+  }
+
+  function renderCredits() {
     const amount = selectedCheckoutUsd();
     const valid =
       Number.isFinite(amount) && amount >= CREDIT_MIN_USD && amount <= CREDIT_MAX_USD;
     const approx = valid ? tokensFromUsd(amount) : 0;
     const hint = valid
-      ? `≈ ${approx}M tokens after free · $${CREDIT_RATE_USD_PER_M}/1M`
+      ? `≈ ${approx}M tokens · $${CREDIT_RATE_USD_PER_M}/1M`
       : `Minimum $${CREDIT_MIN_USD} · up to $${CREDIT_MAX_USD}`;
     const packBtn = (id, label) => `
       <button type="button" class="sc-onboard-pack${payPack === id ? " is-selected" : ""}" data-pack="${id}">
@@ -286,9 +399,9 @@ export function createOnboardingController({
         <span class="sc-onboard-step-dot is-on"></span>
         <span class="sc-onboard-step-dot is-on"></span>
       </div>
-      <p class="sc-onboard-kicker">Stay unlocked</p>
-      <h1 class="sc-onboard-title" id="sc-onboard-title">Keep agents running with prepaid credits</h1>
-      <p class="sc-onboard-lead">You still get <strong>1M free</strong> every month. Credits only kick in after that — <strong>$0.10 / 1M</strong>.</p>
+      <p class="sc-onboard-kicker">Pay as you go</p>
+      <h1 class="sc-onboard-title" id="sc-onboard-title">Prepaid credits</h1>
+      <p class="sc-onboard-lead">Pay only for what you compress: <strong>$0.10 / 1M tokens</strong>. No subscription.</p>
       <div class="sc-onboard-packs" role="group" aria-label="Credit packs">
         ${packBtn(10, "$10")}
         ${packBtn(20, "$20")}
@@ -310,7 +423,7 @@ export function createOnboardingController({
         <button type="button" class="sc-onboard-btn" data-act="checkout" ${
           !valid || checkoutBusy ? "disabled" : ""
         }>${checkoutBusy ? "Opening checkout…" : valid ? `Continue · $${amount}` : "Continue"}</button>
-        <button type="button" class="sc-onboard-skip sc-onboard-skip--emph" data-act="continue-free">Continue with free</button>
+        <button type="button" class="sc-onboard-skip sc-onboard-skip--emph" data-act="to-paywall">← Back to the free trial</button>
       </div>
     `;
   }
@@ -364,6 +477,7 @@ export function createOnboardingController({
     root.setAttribute("aria-labelledby", "sc-onboard-title");
     if (mode === "celebrate") inner.innerHTML = renderCelebrate();
     else if (mode === "plugin") inner.innerHTML = renderPlugin();
+    else if (step === 4) inner.innerHTML = renderCredits();
     else if (step === 3) inner.innerHTML = renderPaywall();
     else if (step === 2) inner.innerHTML = renderQuests();
     else inner.innerHTML = renderHeard();
@@ -389,6 +503,11 @@ export function createOnboardingController({
         render();
       });
     });
+    const renewInput = root.querySelector("#sc-onboard-autorenew");
+    renewInput?.addEventListener("change", () => {
+      autoRenew = Boolean(renewInput.checked);
+      render();
+    });
     const customInput = root.querySelector("#sc-onboard-custom-usd");
     customInput?.addEventListener("input", () => {
       customUsd = Number(customInput.value);
@@ -400,7 +519,7 @@ export function createOnboardingController({
       const hint = root.querySelector(".sc-onboard-pay-hint");
       if (hint) {
         hint.textContent = valid
-          ? `≈ ${tokensFromUsd(amount)}M tokens after free · $${CREDIT_RATE_USD_PER_M}/1M`
+          ? `≈ ${tokensFromUsd(amount)}M tokens · $${CREDIT_RATE_USD_PER_M}/1M`
           : `Minimum $${CREDIT_MIN_USD} · up to $${CREDIT_MAX_USD}`;
       }
       const cta = root.querySelector('[data-act="checkout"]');
@@ -424,6 +543,8 @@ export function createOnboardingController({
         else if (act === "finish") goPaywall();
         else if (act === "continue-free") continueFree();
         else if (act === "checkout") startCheckout();
+        else if (act === "start-trial") startTrial();
+        else if (act === "to-credits") goCredits();
         else if (act === "back-quests") {
           mode = "onboard";
           step = 2;
@@ -503,6 +624,59 @@ export function createOnboardingController({
       await apiFetch("/api/account?op=onboarding-done", { method: "POST", body: "{}" });
     } catch (_) {}
     close();
+  }
+
+  async function startTrial() {
+    if (!apiFetch || checkoutBusy) return;
+    checkoutBusy = true;
+    checkoutError = "";
+    render();
+    try {
+      const data = await apiFetch("/api/billing", {
+        method: "POST",
+        body: JSON.stringify({ action: "start_pro_trial", auto_renew: autoRenew, return_to: "onboarding", source: "onboarding" }),
+      });
+      if (data?.url) {
+        window.location.href = data.url;
+        return;
+      }
+      checkoutError = "Checkout did not return a link. Try again, or start the trial from Billing.";
+    } catch (err) {
+      if (err?.status === 409 || /already active/i.test(err?.message || "")) {
+        await continueFree();
+        return;
+      }
+      checkoutError = err?.message || "Could not start the trial";
+    }
+    checkoutBusy = false;
+    render();
+  }
+
+  /** Back from Stripe: sync Pro, finish onboarding, land on the dashboard. */
+  async function handleCheckoutReturn() {
+    let params;
+    try {
+      params = new URLSearchParams(window.location.search);
+    } catch (_) {
+      return false;
+    }
+    const pro = params.get("pro");
+    if (pro === "started") {
+      try {
+        await apiFetch("/api/billing", { method: "POST", body: JSON.stringify({ action: "sync_pro" }) });
+      } catch (_) {}
+      try {
+        await apiFetch("/api/account?op=onboarding-done", { method: "POST", body: "{}" });
+      } catch (_) {}
+      window.location.replace("/dashboard?pro=started#billing");
+      return true;
+    }
+    if (pro === "canceled") {
+      checkoutError = "Checkout was closed. Nothing was charged.";
+      step = 3;
+      await loadBilling();
+    }
+    return false;
   }
 
   async function startCheckout() {
@@ -632,8 +806,10 @@ export function createOnboardingController({
     mode = "onboard";
     step = state?.heard ? 2 : 1;
     selectedHeard = state?.heard || null;
+    if (await handleCheckoutReturn()) return;
     open();
     render();
+    loadBilling();
   }
 
   return { maybeShow, runPage, showCelebrate, close, skip, evaluateShouldOnboard };

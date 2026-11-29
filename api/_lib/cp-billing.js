@@ -103,6 +103,18 @@ function createCreditBilling(deps = {}) {
     } catch (err) {
       throw billingErr("billing_unavailable", "Billing unavailable", 503);
     }
+    // Hard paywall: the gateway is a Pro feature (a 7-day free trial counts).
+    // Model spend itself is still paid from prepaid credits at list price.
+    if (String(env.SC_CP_REQUIRE_PRO || "1") !== "0" && !claims.sc_comped) {
+      const { isProActive } = require("./pro-plan");
+      if (!isProActive(claims)) {
+        throw billingErr(
+          "pro_required",
+          `The SuperCompress gateway is part of Pro. Start your 7-day free trial: ${BILLING_URL}`,
+          402
+        );
+      }
+    }
     const pending = outstanding(uid);
     const available = roundUsd((Number(claims.sc_credit_balance_usd) || 0) - pending);
     if (available <= MIN_HOLD_USD) {
