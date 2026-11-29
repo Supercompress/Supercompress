@@ -51,10 +51,10 @@ function sseRes(events) {
   };
 }
 
-function fakeBilling(balance) {
-  const state = { claims: { sc_credit_balance_usd: balance } };
+function fakeBilling(balance, extraClaims = { sc_pro: "active" }, env = {}) {
+  const state = { claims: { sc_credit_balance_usd: balance, ...extraClaims } };
   const billing = createCreditBilling({
-    env: {},
+    env,
     claimsLedger: () => true,
     getClaims: async () => ({ ...state.claims }),
     patchClaims: async (_uid, mutator) => {
@@ -103,6 +103,24 @@ describe("launch blockers", () => {
     assert.equal(again.idempotent_replay, true);
     assert.equal(again.openai.choices[0].message.content, "answer-1");
     assert.equal(n, 2);
+  });
+
+  it("the gateway is a Pro feature: credits without Pro get 402 pro_required", async () => {
+    const noPro = fakeBilling(10, {});
+    const gw = createWiredGateway({ provider: okProvider(), billing: noPro.billing });
+    const denied = await gw.handleChatCompletions(body(), { org_id: "nopro", key_id: "k" });
+    assert.equal(denied.aborted, true);
+    assert.equal(denied.error.status, 402);
+    assert.equal(denied.error.code, "pro_required");
+    assert.equal(noPro.state.claims.sc_credit_balance_usd, 10, "nothing charged");
+
+    const trial = fakeBilling(10, { sc_pro: "trialing" });
+    const ok = await createWiredGateway({ provider: okProvider(), billing: trial.billing }).handleChatCompletions(body(), { org_id: "trial", key_id: "k" });
+    assert.equal(ok.aborted, false, "a trial counts as Pro");
+
+    const off = fakeBilling(10, {}, { SC_CP_REQUIRE_PRO: "0" });
+    const allowed = await createWiredGateway({ provider: okProvider(), billing: off.billing }).handleChatCompletions(body(), { org_id: "off", key_id: "k" });
+    assert.equal(allowed.aborted, false, "SC_CP_REQUIRE_PRO=0 turns the gate off");
   });
 
   it("SEC-4/MONEY-1: free accounts get 402; paid accounts are charged the actual cost", async () => {
