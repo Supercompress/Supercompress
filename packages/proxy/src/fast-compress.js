@@ -1957,10 +1957,63 @@ function agentOutputAdditions(lines, query) {
   return add;
 }
 
+// Lines that report success or routine progress: a passing test, an INFO/DEBUG log line, a
+// download or progress line. When the selector abstains on long tool output (no query, or the
+// output is one unbroken block), runs of these are what an agent does not need to read.
+const NOISE_LINE = new RegExp([
+  /^\s*(?:PASS|ok)\s+\S/.source, // jest/vitest "PASS file", go/TAP "ok pkg"
+  /^\s*[✓✔√]\s/.source, // mocha/vitest checkmarks
+  /^\s*[^\s:]+(?:::[^\s:]+)+\s+PASSED\b/.source, // pytest -v
+  /^\s*test\s+\S.*\.\.\.\s+ok\s*$/.source, // cargo / unittest
+  /^\s*(?:\[?\d{4}-\d\d-\d\d[T ][\d:.,]+Z?\]?\s+)?\[?(?:INFO|DEBUG|TRACE)\]?\b/.source, // log lines
+  /\blevel=(?:info|debug|trace)\b/.source,
+  /^\s*(?:Downloading|Downloaded|Fetching|Resolving|Collecting|Requirement already satisfied|Compiling|Unpacking|Preparing|Installing|Building)\b/.source,
+  /^\s*\[?\s*\d{1,3}%\s*\]?\s/.source, // progress percentages
+].join("|"));
+const NOISE_MIN_RUN = 3;
+
+/** Drop runs of success/progress lines from long tool output; every other line stays verbatim. */
+function noiseFiltered(lines, query) {
+  const noise = lines.map((line) => line.length <= 500 && NOISE_LINE.test(line) && !TOOL_STATUS_LINE.test(line) && !/\b(?:FAIL|ERROR|WARN|fail(?:ed|ure)?|error|exception|panic)\b/i.test(line));
+  const noiseCount = noise.filter(Boolean).length;
+  if (noiseCount < 20 || noiseCount < lines.length * 0.4) return null;
+  // A noise line that names something the query asks about (a rare query term) stays.
+  const terms = [...new Set((query.match(/[A-Za-z_][\w.-]{3,}/g) || []).map((term) => term.toLowerCase()))];
+  const rare = terms.filter((term) => {
+    let hits = 0;
+    for (const line of lines) if (line.toLowerCase().includes(term) && ++hits > 3) return false;
+    return hits > 0;
+  });
+  const keep = noise.map((isNoise, i) => !isNoise || rare.some((term) => lines[i].toLowerCase().includes(term)));
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    if (keep[i]) { out.push(lines[i]); i++; continue; }
+    let j = i;
+    while (j < lines.length && !keep[j]) j++;
+    const run = j - i;
+    if (run < NOISE_MIN_RUN) { for (let k = i; k < j; k++) out.push(lines[k]); }
+    else { out.push(lines[i], `[… ${run - 1} more lines like the one above omitted …]`); }
+    i = j;
+  }
+  return out.join("\n");
+}
+
 function compress(context, query = "", options = {}) {
   if (typeof context !== "string") return compressCore(context, query, options);
   const started = process.hrtime.bigint();
   const lines = context.split("\n");
+  const out = compressAgentOutput(context, query, options, lines);
+  if (out.compressed_text !== context || lines.length < AGENT_OUTPUT_MIN_LINES) return out;
+  if (!["insufficient_query_evidence", "no_savings"].includes(out.selection_reason)) return out;
+  const filtered = noiseFiltered(lines, query);
+  if (!filtered || filtered.length >= context.length * 0.95) return out;
+  const keptLines = filtered.split("\n").length;
+  return result(context, filtered, "noise_filtered", started, lines.length, keptLines);
+}
+
+function compressAgentOutput(context, query, options, splitLines) {
+  const started = process.hrtime.bigint();
+  const lines = splitLines;
   const minChars = options.minChars ?? MIN_COMPRESS_CHARS;
   if (context.length < minChars) return result(context, context, "below_min_size", started, lines.length, lines.length);
   if (isHitListing(lines)) return result(context, context, "hit_list_kept", started, lines.length, lines.length);
