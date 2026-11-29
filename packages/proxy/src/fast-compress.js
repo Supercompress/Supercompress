@@ -1969,6 +1969,10 @@ const NOISE_LINE = new RegExp([
   /\blevel=(?:info|debug|trace)\b/.source,
   /^\s*(?:Downloading|Downloaded|Fetching|Resolving|Collecting|Requirement already satisfied|Compiling|Unpacking|Preparing|Installing|Building)\b/.source,
   /^\s*\[?\s*\d{1,3}%\s*\]?\s/.source, // progress percentages
+  /^\s*npm (?:http fetch|timing|sill|verb|info)\b/.source, // npm --loglevel noise
+  /^#\d+ [\d.]+ +(?:Downloading|Extracting|Pulling|Waiting|Verifying|Download complete|Pull complete|sha256:|transferring|extracting)/.source, // BuildKit progress
+  /^\s*\{.{0,40}"(?:level|severity|lvl)"\s*:\s*"(?:info|debug|trace)"/.source, // JSON logs
+  /\sNormal\s+(?:Pulled|Pulling|Created|Started|Scheduled|SuccessfulCreate|ScalingReplicaSet|Killing|SuccessfulDelete)\s/.source, // k8s events
 ].join("|"));
 const NOISE_MIN_RUN = 3;
 

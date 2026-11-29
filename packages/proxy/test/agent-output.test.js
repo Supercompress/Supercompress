@@ -125,3 +125,19 @@ test("ordinary text with no query still passes through", () => {
   const out = compress(input, "");
   assert.equal(out.compressed_text, input);
 });
+
+test("package, build, JSON-log and k8s noise is cut and the failure kept", () => {
+  const cases = [
+    [filler(120, (i) => `npm http fetch GET 200 https://registry.npmjs.org/pkg-${i} 12ms (cache miss)`), "npm ERR! code ERESOLVE"],
+    [filler(120, (i) => `#8 ${i / 10} Downloading layer ${i.toString(16)} ${i % 100}%`), "#12 ERROR: process did not complete successfully: exit code: 1"],
+    [filler(120, (i) => `{"level":"info","ts":"2026-11-29T10:00:${i % 60}Z","msg":"request ok","path":"/v1/x/${i}"}`), '{"level":"error","msg":"db timeout"}'],
+    [filler(120, (i) => `default   ${i}m   Normal   Pulled   pod/web-${i % 7}   Container image "web:1.4" already present`), "default   2m   Warning   BackOff   pod/worker-5d9   Back-off restarting failed container"],
+  ];
+  for (const [noise, failure] of cases) {
+    const input = [...noise, failure].join("\n");
+    const out = compress(input, "");
+    assert.equal(out.selection_reason, "noise_filtered", failure);
+    assert.ok(out.compressed_text.includes(failure), failure);
+    assert.ok(out.compressed_text.length < input.length / 5, failure);
+  }
+});
