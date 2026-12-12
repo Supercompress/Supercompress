@@ -240,6 +240,22 @@ function createWiredGateway(options = {}) {
     return ledger.finalize(ctx.request_id, row);
   }
 
+  /** 402 for a request the account's credit (or daily cap) cannot cover in the worst case. */
+  function shortBalanceError(ctx) {
+    const r = ctx.reservation;
+    if (!r?.billing || !r.partial) return null;
+    const fmt = (n) => `$${(Number(n) || 0).toFixed(4)}`;
+    return {
+      class: "rejected",
+      status: 402,
+      code: "credits_required",
+      message:
+        `This request can cost up to ${fmt(r.wanted_usd)} but only ${fmt(r.amount_usd)} is available ` +
+        `(credit balance or daily cap). Set a lower max_tokens, pick a cheaper model, or add credits: ` +
+        `https://www.supercompress.dev/dashboard#billing`,
+    };
+  }
+
   async function releaseHold(ctx) {
     const r = ctx.reservation;
     if (!r?.id || r.state === "released" || r.state === "settled") return;
@@ -474,7 +490,16 @@ function createWiredGateway(options = {}) {
             key_id: ctx.auth?.key_id,
             idempotency_key: idemEarly,
           });
-          ctx.reservation = { id: hold.id, amount_usd: hold.amount_usd, billing: true, state: "held" };
+          ctx.reservation = {
+            id: hold.id,
+            amount_usd: hold.amount_usd,
+            billing: true,
+            state: "held",
+            // Balance or daily cap below the worst case: a model that no longer fits is a
+            // payment problem (402), not a routing one.
+            partial: hold.amount_usd + 1e-9 < amount,
+            wanted_usd: amount,
+          };
           // A partial hold (balance below the estimate) caps what routing may spend.
           ctx.estimated_max_usd = hold.amount_usd;
         } catch (err) {
@@ -733,7 +758,7 @@ function createWiredGateway(options = {}) {
 
       if (!decision.allow || !decision.model) {
         ctx.aborted = true;
-        ctx.error = decision.error || { class: "rejected", message: "no_viable_model" };
+        ctx.error = shortBalanceError(ctx) || decision.error || { class: "rejected", message: "no_viable_model" };
         await releaseHold(ctx);
         finalizeRecord(ctx, {
           error_class: "rejected",
@@ -758,7 +783,7 @@ function createWiredGateway(options = {}) {
         postUsd > Number(cap) + 1e-9
       ) {
         ctx.aborted = true;
-        ctx.error = {
+        ctx.error = shortBalanceError(ctx) || {
           class: "rejected",
           message: `post_compress_usd:${postUsd}>${cap}`,
           code: "over_budget_after_compress",
@@ -1003,6 +1028,27 @@ function createWiredGateway(options = {}) {
         "unknown";
 
       if (ctx.aborted) {
+        // The client walked away mid-stream: the provider still bills every token it
+        // generated, so the caller pays list price for what it used (usage seen so far,
+        // estimated where the stream ended early), never more than the hold. Upstream
+        // failures stay free: the caller got a broken answer.
+        if (
+          errorCode(ctx.error) === "client_closed_request" &&
+          ctx.reservation?.id &&
+          ctx.reservation.state === "held" &&
+          (ctx.attempts || []).length > 0
+        ) {
+          const usedUsd = Number(buildRequestObs(ctx, { catalog, autoName: AUTO_MODEL }).cost?.list_usd) || 0;
+          const want = Math.min(usedUsd, Number(ctx.reservation.amount_usd) || usedUsd);
+          if (want > 0) {
+            try {
+              ctx.actual_usd = await settleHold(ctx, want);
+            } catch (err) {
+              console.error("[cp] settle failed", ctx.request_id, err?.code || err?.message);
+              ctx.billing_error = err?.code || err?.message || "settle_failed";
+            }
+          }
+        }
         await releaseHold(ctx);
         if (ctx.request_id) {
           finalizeRecord(ctx, {
@@ -1011,6 +1057,7 @@ function createWiredGateway(options = {}) {
             latency_ms: latency,
             compression: enableTrace ? ctx.compression : undefined,
             provider: providerName,
+            ...(Number(ctx.actual_usd) > 0 ? { actual_usd: ctx.actual_usd } : {}),
           });
         }
         return ctx;

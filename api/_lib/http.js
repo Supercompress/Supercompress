@@ -51,8 +51,15 @@ function checkRateLimit(key, maxRequests, windowMs = RATE_LIMIT_WINDOW_MS) {
 
 /* ── Helpers ── */
 
-/** Get client IP from Vercel headers (trusted). */
+/**
+ * Client IP for rate limits. Vercel overwrites X-Forwarded-For, so its first entry is
+ * trusted there. Fly appends to whatever the client sent, so the first entry is
+ * client-chosen; Fly's own Fly-Client-IP is the trusted value on Fly (FLY_APP_NAME set).
+ * Off Fly, Fly-Client-IP is ignored: a client could send it.
+ */
 function clientIp(req) {
+  const fly = process.env.FLY_APP_NAME && req.headers["fly-client-ip"];
+  if (fly) return String(fly).trim();
   return req.headers["x-forwarded-for"]?.split(",")[0]?.trim()
     || req.headers["x-real-ip"]
     || req.socket?.remoteAddress

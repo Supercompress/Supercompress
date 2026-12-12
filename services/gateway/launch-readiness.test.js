@@ -210,6 +210,105 @@ describe("launch blockers", () => {
     }
   });
 
+  it("LAUNCH-1: a balance below the request's worst case is 402 credits_required, not 422", async () => {
+    const low = fakeBilling(0.01);
+    let called = false;
+    const gw = createWiredGateway({
+      billing: low.billing,
+      enableRouting: true,
+      provider: async (ctx) => {
+        called = true;
+        return okProvider()(ctx);
+      },
+    });
+    // gpt-6-astra with its 16K reasoning default is ~$0.83 worst case: far above $0.01.
+    const req = body({ model: "gpt-6-astra" });
+    delete req.max_tokens;
+    const ctx = await gw.handleChatCompletions(req, { org_id: "low", key_id: "k" });
+    assert.equal(ctx.aborted, true);
+    assert.equal(called, false, "no provider call the balance cannot cover");
+    assert.equal(ctx.error.status, 402);
+    assert.equal(ctx.error.code, "credits_required");
+    assert.match(ctx.error.message, /max_tokens|credits/);
+    assert.equal(low.state.claims.sc_credit_balance_usd, 0.01, "nothing charged");
+    assert.equal(low.billing.outstanding("low"), 0, "the partial hold is released");
+
+    // The same account can still make a call its balance does cover.
+    const small = await gw.handleChatCompletions(body({ max_tokens: 50 }), { org_id: "low", key_id: "k" });
+    assert.equal(small.aborted, false);
+  });
+
+  it("LAUNCH-2: an upstream failure mid-stream charges nothing (only client cancels pay)", async () => {
+    const paid = fakeBilling(5);
+    const gw = createWiredGateway({
+      billing: paid.billing,
+      deferStreamFinalize: true,
+      provider: async (ctx) => {
+        ctx.provider_result = {
+          model: ctx.model_routed,
+          provider: "openai",
+          output: { content: "" },
+          usage: { input_tokens: 0, output_tokens: 0 },
+          stream: (async function* () {
+            yield { content: "partial " };
+            const err = new Error("upstream_stream_error");
+            err.code = "upstream_stream_error";
+            err.status = 502;
+            throw err;
+          })(),
+        };
+        return ctx;
+      },
+    });
+    const ctx = await gw.handleChatCompletions(body({ stream: true }), { org_id: "s", key_id: "k" });
+    const chunks = [];
+    const res = {
+      setHeader() {},
+      write: (c) => chunks.push(c),
+      end() { this.writableEnded = true; },
+    };
+    await writeOpenAiSse(res, ctx);
+    await gw.finalizeDeferred(ctx);
+    assert.match(chunks.join(""), /upstream_stream_error/);
+    assert.equal(paid.state.claims.sc_credit_balance_usd, 5);
+    assert.equal(paid.billing.outstanding("s"), 0);
+  });
+
+  it("LAUNCH-3: stream_options.include_usage ends the stream with an OpenAI usage chunk", async () => {
+    const streamOf = (usage) => async (ctx) => {
+      ctx.provider_result = {
+        model: ctx.model_routed,
+        provider: "openai",
+        output: { content: "" },
+        usage: { input_tokens: 0, output_tokens: 0 },
+        stream: (async function* () {
+          yield { content: "hello" };
+          ctx.provider_result.usage = usage;
+        })(),
+      };
+      return ctx;
+    };
+    const run = async (extra) => {
+      const gw = createWiredGateway({ provider: streamOf({ input_tokens: 12, output_tokens: 3 }) });
+      const ctx = await gw.handleChatCompletions(body({ stream: true, ...extra }), { org_id: "u", key_id: "k" });
+      const chunks = [];
+      await writeOpenAiSse({ setHeader() {}, write: (c) => chunks.push(c), end() { this.writableEnded = true; } }, ctx);
+      return chunks
+        .join("")
+        .split("\n\n")
+        .filter((l) => l.startsWith("data: {"))
+        .map((l) => JSON.parse(l.slice(6)));
+    };
+    const withUsage = await run({ stream_options: { include_usage: true } });
+    const last = withUsage.at(-1);
+    assert.deepEqual(last.choices, []);
+    assert.deepEqual(last.usage, { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 });
+    assert.equal(withUsage.at(-2).choices[0].finish_reason, "stop");
+
+    const without = await run({});
+    assert.ok(without.every((c) => !c.usage), "no usage chunk unless asked");
+  });
+
   it("MONEY-1: provider failure releases the hold and charges nothing", async () => {
     const paid = fakeBilling(1);
     const gw = createWiredGateway({

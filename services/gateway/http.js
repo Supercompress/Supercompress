@@ -115,6 +115,21 @@ async function writeOpenAiSse(res, ctx) {
   if (ctx.client_closed) return;
   const finish = ctx.provider_result?.finish_reason || (sawToolCalls ? "tool_calls" : "stop");
   send(openaiStreamChunk({ id, model, created, finish }));
+  // OpenAI clients that track usage ask for it with stream_options.include_usage: one last
+  // chunk with empty choices and the token counts.
+  if (ctx.normalized?.raw?.stream_options?.include_usage === true) {
+    const u = ctx.provider_result?.usage || {};
+    const prompt = Number(u.input_tokens) || 0;
+    const completion = Number(u.output_tokens) || 0;
+    send({
+      id,
+      object: "chat.completion.chunk",
+      created,
+      model,
+      choices: [],
+      usage: { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion },
+    });
+  }
   res.write("data: [DONE]\n\n");
   res.end();
 }
