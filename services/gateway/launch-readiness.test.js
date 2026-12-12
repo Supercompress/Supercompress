@@ -274,6 +274,41 @@ describe("launch blockers", () => {
     assert.equal(paid.billing.outstanding("s"), 0);
   });
 
+  it("LAUNCH-3: stream_options.include_usage ends the stream with an OpenAI usage chunk", async () => {
+    const streamOf = (usage) => async (ctx) => {
+      ctx.provider_result = {
+        model: ctx.model_routed,
+        provider: "openai",
+        output: { content: "" },
+        usage: { input_tokens: 0, output_tokens: 0 },
+        stream: (async function* () {
+          yield { content: "hello" };
+          ctx.provider_result.usage = usage;
+        })(),
+      };
+      return ctx;
+    };
+    const run = async (extra) => {
+      const gw = createWiredGateway({ provider: streamOf({ input_tokens: 12, output_tokens: 3 }) });
+      const ctx = await gw.handleChatCompletions(body({ stream: true, ...extra }), { org_id: "u", key_id: "k" });
+      const chunks = [];
+      await writeOpenAiSse({ setHeader() {}, write: (c) => chunks.push(c), end() { this.writableEnded = true; } }, ctx);
+      return chunks
+        .join("")
+        .split("\n\n")
+        .filter((l) => l.startsWith("data: {"))
+        .map((l) => JSON.parse(l.slice(6)));
+    };
+    const withUsage = await run({ stream_options: { include_usage: true } });
+    const last = withUsage.at(-1);
+    assert.deepEqual(last.choices, []);
+    assert.deepEqual(last.usage, { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 });
+    assert.equal(withUsage.at(-2).choices[0].finish_reason, "stop");
+
+    const without = await run({});
+    assert.ok(without.every((c) => !c.usage), "no usage chunk unless asked");
+  });
+
   it("MONEY-1: provider failure releases the hold and charges nothing", async () => {
     const paid = fakeBilling(1);
     const gw = createWiredGateway({
