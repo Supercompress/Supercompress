@@ -34,6 +34,8 @@ kill_timeout = 300
   SC_CP_OPS = "0"
   # Per-account default daily gateway spend cap (USD); per-account override: sc_cp_daily_cap_usd claim.
   SC_CP_DAILY_CAP_USD = "25"
+  # Gateway fee on model spend, percent of provider list price (api/_lib/cp-billing.js).
+  SC_CP_FEE_PCT = "10"
   # Neural Keep budget inside the request path; past it the local compiler runs instead.
   SC_CP_NK_BUDGET_MS = "1500"
   SC_CP_UPSTREAM_TIMEOUT_MS = "290000"

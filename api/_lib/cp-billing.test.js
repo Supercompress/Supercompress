@@ -4,14 +4,15 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createCreditBilling } = require("./cp-billing");
 
-// Existing gateway tests run as a live Pro account; the paywall has its own tests below.
-function fakeAccount(claims, { pro = true } = {}) {
+// Existing gateway tests run as a live Pro account with the fee off (SC_CP_FEE_PCT=0);
+// the paywall, fee and bonus rules have their own tests below.
+function fakeAccount(claims, { pro = true, env = { SC_CP_FEE_PCT: "0" } } = {}) {
   const proClaims = pro ? { sc_pro: "active", sc_pro_end: Math.floor(Date.now() / 1000) + 86400 * 20 } : {};
   const state = { claims: { ...proClaims, ...claims } };
   return {
     state,
     deps: {
-      env: {},
+      env,
       claimsLedger: () => true,
       getClaims: async () => ({ ...state.claims }),
       patchClaims: async (_uid, mutator) => {
@@ -116,7 +117,7 @@ describe("gateway credit billing", () => {
   it("an unsettled hold stops reserving balance after its TTL, but a late settle still charges", async () => {
     const acct = fakeAccount({ sc_credit_balance_usd: 1 });
     let t = 1_000_000;
-    const b = createCreditBilling({ ...acct.deps, env: { SC_CP_HOLD_TTL_MS: "1000" }, now: () => t });
+    const b = createCreditBilling({ ...acct.deps, env: { SC_CP_FEE_PCT: "0", SC_CP_HOLD_TTL_MS: "1000" }, now: () => t });
     const stuck = await b.hold("u1", 1);
     await assert.rejects(b.hold("u1", 0.1), (e) => e.code === "credits_required");
     t += 1001;
@@ -126,5 +127,57 @@ describe("gateway credit billing", () => {
     t += 5000;
     await b.hold("u1", 0.1); // sweeps holds older than 4x TTL
     assert.equal(b._holds.size, 1);
+  });
+});
+
+describe("gateway fee", () => {
+  it("defaults to 10%: list $1.00 holds and charges $1.10, routing sees $1.00", async () => {
+    const acct = fakeAccount({ sc_credit_balance_usd: 10 }, { env: {} });
+    const b = createCreditBilling(acct.deps);
+    const h = await b.hold("u1", 1);
+    assert.equal(h.amount_usd, 1);
+    assert.equal(h.charged_max_usd, 1.1);
+    assert.equal(b.outstanding("u1"), 1.1);
+    const s = await b.settle(h.id, 0.5);
+    assert.equal(s.charged_usd, 0.55);
+    assert.equal(acct.state.claims.sc_credit_balance_usd, 9.45);
+    assert.equal(acct.state.claims.sc_cp_day.u, 0.55);
+  });
+
+  it("a short balance caps the hold in list terms", async () => {
+    const acct = fakeAccount({ sc_credit_balance_usd: 1.1 }, { env: {} });
+    const h = await createCreditBilling(acct.deps).hold("u1", 5);
+    assert.equal(h.charged_max_usd, 1.1);
+    assert.equal(h.amount_usd, 1);
+  });
+
+  it("SC_CP_FEE_PCT overrides the rate; bad values fall back to the default", () => {
+    const { gatewayFeeRate } = require("./cp-billing");
+    assert.equal(gatewayFeeRate({ SC_CP_FEE_PCT: "0" }), 0);
+    assert.equal(gatewayFeeRate({ SC_CP_FEE_PCT: "15" }), 0.15);
+    assert.equal(gatewayFeeRate({ SC_CP_FEE_PCT: "-3" }), 0.1);
+    assert.equal(gatewayFeeRate({ SC_CP_FEE_PCT: "abc" }), 0.1);
+    assert.equal(gatewayFeeRate({}), 0.1);
+  });
+});
+
+describe("new-customer bonus is compression-only", () => {
+  it("gateway can spend only the balance above the bonus", async () => {
+    const acct = fakeAccount({ sc_credit_balance_usd: 150, sc_first_pay_bonus_usd: 50 });
+    const b = createCreditBilling(acct.deps);
+    const h = await b.hold("u1", 1000);
+    assert.equal(h.amount_usd, 25); // daily cap binds first
+    const { gatewaySpendableUsd } = require("./cp-billing");
+    assert.equal(gatewaySpendableUsd({ sc_credit_balance_usd: 150, sc_first_pay_bonus_usd: 50 }), 100);
+    assert.equal(gatewaySpendableUsd({ sc_credit_balance_usd: 30, sc_first_pay_bonus_usd: 50 }), 0);
+    assert.equal(gatewaySpendableUsd({ sc_credit_balance_usd: 30 }), 30);
+  });
+
+  it("a bonus-only balance gets 402 credits_required naming the bonus", async () => {
+    const acct = fakeAccount({ sc_credit_balance_usd: 40, sc_first_pay_bonus_usd: 50 });
+    await assert.rejects(
+      createCreditBilling(acct.deps).hold("u1", 0.01),
+      (e) => e.code === "credits_required" && e.status === 402 && /bonus/.test(e.message)
+    );
   });
 });
