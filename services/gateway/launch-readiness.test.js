@@ -210,6 +210,34 @@ describe("launch blockers", () => {
     }
   });
 
+  it("LAUNCH-1: a balance below the request's worst case is 402 credits_required, not 422", async () => {
+    const low = fakeBilling(0.01);
+    let called = false;
+    const gw = createWiredGateway({
+      billing: low.billing,
+      enableRouting: true,
+      provider: async (ctx) => {
+        called = true;
+        return okProvider()(ctx);
+      },
+    });
+    // gpt-6-astra with its 16K reasoning default is ~$0.83 worst case: far above $0.01.
+    const req = body({ model: "gpt-6-astra" });
+    delete req.max_tokens;
+    const ctx = await gw.handleChatCompletions(req, { org_id: "low", key_id: "k" });
+    assert.equal(ctx.aborted, true);
+    assert.equal(called, false, "no provider call the balance cannot cover");
+    assert.equal(ctx.error.status, 402);
+    assert.equal(ctx.error.code, "credits_required");
+    assert.match(ctx.error.message, /max_tokens|credits/);
+    assert.equal(low.state.claims.sc_credit_balance_usd, 0.01, "nothing charged");
+    assert.equal(low.billing.outstanding("low"), 0, "the partial hold is released");
+
+    // The same account can still make a call its balance does cover.
+    const small = await gw.handleChatCompletions(body({ max_tokens: 50 }), { org_id: "low", key_id: "k" });
+    assert.equal(small.aborted, false);
+  });
+
   it("MONEY-1: provider failure releases the hold and charges nothing", async () => {
     const paid = fakeBilling(1);
     const gw = createWiredGateway({
