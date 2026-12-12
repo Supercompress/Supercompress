@@ -135,9 +135,9 @@ describe("launch blockers", () => {
     const gw = createWiredGateway({ provider: okProvider(), billing: paid.billing });
     const ctx = await gw.handleChatCompletions(body(), { org_id: "paid", key_id: "k" });
     assert.equal(ctx.aborted, false);
-    // gpt-6-luna: 1000 in × $0.10/M + 100 out × $0.50/M
-    assert.equal(ctx.actual_usd, 0.00015);
-    assert.equal(paid.state.claims.sc_credit_balance_usd, 9.99985);
+    // gpt-6-luna: 1000 in × $0.10/M + 100 out × $0.50/M = $0.00015 list, + the 10% gateway fee
+    assert.equal(ctx.actual_usd, 0.000165);
+    assert.equal(paid.state.claims.sc_credit_balance_usd, 9.999835);
     assert.equal(paid.billing.outstanding("paid"), 0);
   });
 
