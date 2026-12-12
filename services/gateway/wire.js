@@ -1028,6 +1028,27 @@ function createWiredGateway(options = {}) {
         "unknown";
 
       if (ctx.aborted) {
+        // The client walked away mid-stream: the provider still bills every token it
+        // generated, so the caller pays list price for what it used (usage seen so far,
+        // estimated where the stream ended early), never more than the hold. Upstream
+        // failures stay free: the caller got a broken answer.
+        if (
+          errorCode(ctx.error) === "client_closed_request" &&
+          ctx.reservation?.id &&
+          ctx.reservation.state === "held" &&
+          (ctx.attempts || []).length > 0
+        ) {
+          const usedUsd = Number(buildRequestObs(ctx, { catalog, autoName: AUTO_MODEL }).cost?.list_usd) || 0;
+          const want = Math.min(usedUsd, Number(ctx.reservation.amount_usd) || usedUsd);
+          if (want > 0) {
+            try {
+              ctx.actual_usd = await settleHold(ctx, want);
+            } catch (err) {
+              console.error("[cp] settle failed", ctx.request_id, err?.code || err?.message);
+              ctx.billing_error = err?.code || err?.message || "settle_failed";
+            }
+          }
+        }
         await releaseHold(ctx);
         if (ctx.request_id) {
           finalizeRecord(ctx, {
@@ -1036,6 +1057,7 @@ function createWiredGateway(options = {}) {
             latency_ms: latency,
             compression: enableTrace ? ctx.compression : undefined,
             provider: providerName,
+            ...(Number(ctx.actual_usd) > 0 ? { actual_usd: ctx.actual_usd } : {}),
           });
         }
         return ctx;

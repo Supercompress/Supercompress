@@ -238,6 +238,42 @@ describe("launch blockers", () => {
     assert.equal(small.aborted, false);
   });
 
+  it("LAUNCH-2: an upstream failure mid-stream charges nothing (only client cancels pay)", async () => {
+    const paid = fakeBilling(5);
+    const gw = createWiredGateway({
+      billing: paid.billing,
+      deferStreamFinalize: true,
+      provider: async (ctx) => {
+        ctx.provider_result = {
+          model: ctx.model_routed,
+          provider: "openai",
+          output: { content: "" },
+          usage: { input_tokens: 0, output_tokens: 0 },
+          stream: (async function* () {
+            yield { content: "partial " };
+            const err = new Error("upstream_stream_error");
+            err.code = "upstream_stream_error";
+            err.status = 502;
+            throw err;
+          })(),
+        };
+        return ctx;
+      },
+    });
+    const ctx = await gw.handleChatCompletions(body({ stream: true }), { org_id: "s", key_id: "k" });
+    const chunks = [];
+    const res = {
+      setHeader() {},
+      write: (c) => chunks.push(c),
+      end() { this.writableEnded = true; },
+    };
+    await writeOpenAiSse(res, ctx);
+    await gw.finalizeDeferred(ctx);
+    assert.match(chunks.join(""), /upstream_stream_error/);
+    assert.equal(paid.state.claims.sc_credit_balance_usd, 5);
+    assert.equal(paid.billing.outstanding("s"), 0);
+  });
+
   it("MONEY-1: provider failure releases the hold and charges nothing", async () => {
     const paid = fakeBilling(1);
     const gw = createWiredGateway({
