@@ -335,8 +335,11 @@ describe("streaming observability", () => {
     assert.ok(o.provider.output_tokens >= 1);
     assert.equal(typeof o.provider.ttft_ms, "number");
     assert.ok(o.cost.list_usd > 0, "what the partial call cost at list price is recorded");
-    assert.equal(o.cost.charged_usd, 0);
-    assert.equal(paid.state.claims.sc_credit_balance_usd, 5, "hold released");
+    // LAUNCH-2: the provider bills generated tokens whether or not the client stays, so a
+    // disconnect pays for what it used (not free), and never more than the hold.
+    assert.equal(o.cost.charged_usd, o.cost.list_usd, "a cancel is charged what it used");
+    assert.equal(paid.state.claims.sc_credit_balance_usd, Math.round((5 - o.cost.list_usd) * 1e6) / 1e6);
+    assert.equal(paid.billing.outstanding("org_obs"), 0, "no hold left behind");
   });
 
   it("a disconnect before usage arrives estimates usage and flags it", async () => {

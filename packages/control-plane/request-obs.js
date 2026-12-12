@@ -269,13 +269,14 @@ function buildRequestObs(ctx = {}, opts = {}) {
       inputTokens: usage.input_tokens,
       outputTokens: usage.output_tokens,
       tokensSaved: compression?.tokens_saved,
-      chargedUsd: err ? 0 : ctx.actual_usd,
+      // A client cancel is charged for what it used (wire finalize); other errors are free.
+      chargedUsd: err ? (cancelled ? num(ctx.actual_usd) ?? 0 : 0) : ctx.actual_usd,
       autoName,
     });
   } else {
     // No provider call (rejected before it) costs nothing; a failed call with no usage
     // reported has an unknown list price.
-    cost = { list_usd: providerCalled ? null : 0, charged_usd: err ? 0 : num(ctx.actual_usd) ?? 0 };
+    cost = { list_usd: providerCalled ? null : 0, charged_usd: err && !cancelled ? 0 : num(ctx.actual_usd) ?? 0 };
   }
 
   return {

@@ -58,6 +58,11 @@ function openAiError(res, status, message, extra = {}) {
   });
 }
 
+/** Seconds until the rate-limit window resets (Retry-After). */
+function retryAfterS(rl) {
+  return Math.max(1, Math.ceil((Number(rl?.resetMs) - Date.now()) / 1000) || 1);
+}
+
 function logRequest(fields) {
   // One structured line per request. Never prompts, completions or key material:
   // only ids, model names, codes, counts and timings.
@@ -95,28 +100,22 @@ module.exports = async function chatCompletions(req, res) {
   const ip = clientIp(req);
   const ipRl = checkRateLimit(`cpgw:ip:${ip}`, 120);
   if (!ipRl.allowed) {
-    return json(res, 429, { error: { message: "Rate limit exceeded", type: "rate_limit_error", code: "rate_limited" } });
+    return openAiError(res, 429, "Rate limit exceeded", { code: "rate_limited", retryAfter: retryAfterS(ipRl), request_id: requestId });
   }
 
   const token = bearerToken(req.headers.authorization);
   if (!token || !String(token).startsWith(KEY_PREFIX)) {
-    return json(res, 401, {
-      error: { message: "Missing or invalid API key", type: "invalid_request_error" },
-    });
+    return openAiError(res, 401, "Missing or invalid API key", { code: "invalid_api_key", request_id: requestId });
   }
 
   let owner;
   try {
     owner = await authenticateKey(token);
   } catch (err) {
-    return json(res, 401, {
-      error: { message: err.message || "Invalid API key", type: "invalid_request_error" },
-    });
+    return openAiError(res, 401, err.message || "Invalid API key", { code: "invalid_api_key", request_id: requestId });
   }
   if (!owner) {
-    return json(res, 401, {
-      error: { message: "Invalid API key", type: "invalid_request_error" },
-    });
+    return openAiError(res, 401, "Invalid API key", { code: "invalid_api_key", request_id: requestId });
   }
 
   // authenticateKey returns { ownerUid, keyId }: the tenant is the key's owner account.
@@ -127,21 +126,18 @@ module.exports = async function chatCompletions(req, res) {
   }
   const keyRl = checkRateLimit(`cpgw:key:${keyId}`, RPM);
   if (!keyRl.allowed) {
-    return json(res, 429, { error: { message: "Rate limit exceeded", type: "rate_limit_error", code: "rate_limited" } });
+    return openAiError(res, 429, "Rate limit exceeded", { code: "rate_limited", retryAfter: retryAfterS(keyRl), request_id: requestId });
   }
 
   let body;
   try {
     body = await readBody(req, { maxBytes: CHAT_MAX_BODY_BYTES });
   } catch (err) {
-    return json(res, 400, {
-      error: { message: err.message || "Invalid body", type: "invalid_request_error" },
-    });
+    const status = err.status === 413 ? 413 : 400;
+    return openAiError(res, status, err.message || "Invalid body", { request_id: requestId });
   }
-  if (!body || typeof body !== "object") {
-    return json(res, 400, {
-      error: { message: "JSON body required", type: "invalid_request_error" },
-    });
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return openAiError(res, 400, "JSON body required", { request_id: requestId });
   }
 
   if (!Array.isArray(body.messages) || body.messages.length === 0) {

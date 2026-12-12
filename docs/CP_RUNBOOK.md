@@ -97,9 +97,10 @@ Secrets (`flyctl secrets import -a supercompress-gateway`; names only, never pas
    `flyctl certs add gateway.supercompress.dev -a supercompress-gateway`.
 7. Live smoke with a funded test account:
    `SC_GATEWAY_HOST=https://gateway.supercompress.dev SC_GATEWAY_SMOKE_KEY=sc_… node scripts/gateway-smoke.js`
-8. Only then publish the docs and landing that point at `gateway.supercompress.dev/v1`, and flip
-   the "control plane is not launched" sentences (`web/llms-full.txt`, `web/ai-search.json`,
-   dashboard `content.json`).
+8. Only then publish the docs and landing that point at `gateway.supercompress.dev/v1`. That copy
+   lives in the launch site (`supercompress-vibrant-local`: `content.json`, `llms.txt`,
+   `llms-full.txt`, `ai-search.json`), not in this repo's `web/`, which never mentions the gateway.
+   Its `launch.sh go` runs steps 3–7 and stops before moving www if the live smoke fails.
 
 ## Watching it
 
