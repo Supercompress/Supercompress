@@ -268,11 +268,25 @@ function createWiredGateway(options = {}) {
     }
   }
 
+  // What compression saved on this call, at the routed model's input list price. Billing uses
+  // it to cap the gateway fee when SC_CP_FEE_MODE=savings_cap.
+  function savedListUsd(ctx) {
+    const saved = Math.max(
+      0,
+      (Number(ctx.compression?.original_tokens) || 0) - (Number(ctx.compression?.retained_tokens) || 0)
+    );
+    const entry = saved > 0 ? catalog.get?.(ctx.model_routed) : null;
+    return entry ? priceUsd(entry, saved, 0) : 0;
+  }
+
   async function settleHold(ctx, actualUsd) {
     const r = ctx.reservation;
     if (!r?.id) return actualUsd;
     if (r.billing) {
-      const res = await billing.settle(r.id, actualUsd, { request_id: ctx.request_id });
+      const res = await billing.settle(r.id, actualUsd, {
+        request_id: ctx.request_id,
+        saved_list_usd: savedListUsd(ctx),
+      });
       r.state = "settled";
       return res?.charged_usd ?? actualUsd;
     }

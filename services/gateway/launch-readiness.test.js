@@ -141,6 +141,15 @@ describe("launch blockers", () => {
     assert.equal(paid.billing.outstanding("paid"), 0);
   });
 
+  it("SC_CP_FEE_MODE=savings_cap: a call compression did not shrink is charged list price only", async () => {
+    const paid = fakeBilling(10, { sc_pro: "active" }, { SC_CP_FEE_MODE: "savings_cap" });
+    const gw = createWiredGateway({ provider: okProvider(), billing: paid.billing });
+    const ctx = await gw.handleChatCompletions(body(), { org_id: "paid", key_id: "k" });
+    assert.equal(ctx.aborted, false);
+    assert.equal(ctx.actual_usd, 0.00015, "no savings, so no fee");
+    assert.equal(paid.state.claims.sc_credit_balance_usd, 9.99985);
+  });
+
   it("N1: a request without max_tokens is capped at the output the hold covers", async () => {
     const paid = fakeBilling(10);
     let sent;
