@@ -14,6 +14,8 @@
  * Callers pass provider list prices. The account pays list price plus the gateway fee
  * (SC_CP_FEE_PCT, default 10%); hold() returns the list-price headroom so routing caps stay
  * in list terms, and settle() returns what was actually charged (fee included).
+ * SC_CP_FEE_MODE=savings_cap caps each call's fee at what compression saved on it (at the
+ * routed model's input list price), so a call never costs more than sending it direct.
  * The new-customer bonus (sc_first_pay_bonus_usd) is compression-only: gateway spend can
  * use the balance above it, never the bonus itself, because model calls cost us real money.
  *
@@ -59,6 +61,11 @@ function gatewayFeeRate(env = process.env) {
   return Math.min(pct, 100) / 100;
 }
 
+/** "flat" (default): fee on every call. "savings_cap": fee never above that call's savings. */
+function gatewayFeeMode(env = process.env) {
+  return String(env.SC_CP_FEE_MODE || "").trim().toLowerCase() === "savings_cap" ? "savings_cap" : "flat";
+}
+
 /** Balance the gateway may spend: everything above the unspent compression-only bonus. */
 function gatewaySpendableUsd(claims) {
   const balance = Number(claims?.sc_credit_balance_usd) || 0;
@@ -97,7 +104,14 @@ function createCreditBilling(deps = {}) {
 
   const holds = new Map();
   const feeRate = gatewayFeeRate(env);
+  const feeMode = gatewayFeeMode(env);
   const withFee = (listUsd) => roundUsd((Number(listUsd) || 0) * (1 + feeRate));
+  function chargeFor(listUsd, savedUsd) {
+    const list = Math.max(0, Number(listUsd) || 0);
+    let fee = list * feeRate;
+    if (feeMode === "savings_cap") fee = Math.min(fee, Math.max(0, Number(savedUsd) || 0));
+    return roundUsd(list + fee);
+  }
   const now = deps.now || Date.now;
   // A hold a crashed or abandoned request never settled stops reserving balance after this
   // long, and is dropped after four times as long (a late settle inside that window still charges).
@@ -167,11 +181,11 @@ function createCreditBilling(deps = {}) {
     return { id, amount_usd: listUsd, charged_max_usd: amount };
   }
 
-  async function settle(id, actualUsd) {
+  async function settle(id, actualUsd, meta = {}) {
     const h = holds.get(id);
     if (!h) return { charged_usd: 0, already: true };
     holds.delete(id);
-    const want = withFee(Math.max(0, Number(actualUsd) || 0));
+    const want = chargeFor(actualUsd, meta?.saved_list_usd);
     if (!(want > 0)) return { charged_usd: 0 };
     let charged = 0;
     const today = dayKey();
@@ -206,6 +220,7 @@ module.exports = {
   dailyCapUsd,
   daySpendUsd,
   gatewayFeeRate,
+  gatewayFeeMode,
   gatewaySpendableUsd,
   DEFAULT_DAILY_CAP_USD,
   DEFAULT_FEE_PCT,

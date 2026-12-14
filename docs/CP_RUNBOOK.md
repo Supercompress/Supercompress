@@ -68,6 +68,7 @@ Config (`fly.gateway.toml`, checked by `node scripts/check-control-plane-release
 | `SC_CP_RESERVE`, `SC_CP_ENTERPRISE`, `SC_CP_OPS` | `0` | not approved for launch |
 | `SC_CP_DAILY_CAP_USD` | `25` | default per-account daily cap |
 | `SC_CP_FEE_PCT` | `10` | gateway fee, percent of list price, added to every model charge; `0` turns it off |
+| `SC_CP_FEE_MODE` | unset (`flat`) | `savings_cap` caps each call's fee at what compression saved on it (routed model's input list price), so no call costs more than going direct; calls with nothing to compress pay list price only |
 | `SC_CP_NK_BUDGET_MS` | `1500` | Neural Keep budget inside a request; then the local compiler |
 | `SC_CP_UPSTREAM_TIMEOUT_MS` | `290000` | whole-response timeout per provider call |
 | `SC_SHUTDOWN_GRACE_MS` | `295000` | drain window after SIGTERM: above the upstream timeout, below Fly `kill_timeout` (300s), so streams running at deploy time finish and settle |

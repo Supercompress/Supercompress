@@ -181,3 +181,38 @@ describe("new-customer bonus is compression-only", () => {
     );
   });
 });
+
+describe("savings-capped fee (SC_CP_FEE_MODE=savings_cap)", () => {
+  const env = { SC_CP_FEE_MODE: "savings_cap" };
+  it("charges the full 10% when compression saved more than that", async () => {
+    const acct = fakeAccount({ sc_credit_balance_usd: 10 }, { env });
+    const b = createCreditBilling(acct.deps);
+    const h = await b.hold("u1", 1);
+    assert.equal((await b.settle(h.id, 1, { saved_list_usd: 0.4 })).charged_usd, 1.1);
+  });
+
+  it("caps the fee at the savings, so the call never costs more than going direct", async () => {
+    const acct = fakeAccount({ sc_credit_balance_usd: 10 }, { env });
+    const b = createCreditBilling(acct.deps);
+    const h = await b.hold("u1", 1);
+    assert.equal((await b.settle(h.id, 1, { saved_list_usd: 0.03 })).charged_usd, 1.03);
+  });
+
+  it("charges list price only when nothing was compressed", async () => {
+    const acct = fakeAccount({ sc_credit_balance_usd: 10 }, { env });
+    const b = createCreditBilling(acct.deps);
+    const h = await b.hold("u1", 1);
+    assert.equal((await b.settle(h.id, 1)).charged_usd, 1);
+  });
+
+  it("flat is the default and ignores savings", async () => {
+    const { gatewayFeeMode } = require("./cp-billing");
+    assert.equal(gatewayFeeMode({}), "flat");
+    assert.equal(gatewayFeeMode({ SC_CP_FEE_MODE: "bogus" }), "flat");
+    assert.equal(gatewayFeeMode({ SC_CP_FEE_MODE: "SAVINGS_CAP" }), "savings_cap");
+    const acct = fakeAccount({ sc_credit_balance_usd: 10 }, { env: {} });
+    const b = createCreditBilling(acct.deps);
+    const h = await b.hold("u1", 1);
+    assert.equal((await b.settle(h.id, 1, { saved_list_usd: 0 })).charged_usd, 1.1);
+  });
+});
