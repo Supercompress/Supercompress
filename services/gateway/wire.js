@@ -240,6 +240,18 @@ function createWiredGateway(options = {}) {
     return ledger.finalize(ctx.request_id, row);
   }
 
+  /**
+   * True when spend was the only thing ruling a model out: it would have been viable with
+   * more credit. Down, too-small or incapable models are not a payment problem.
+   */
+  function budgetBlocked(decision) {
+    return (decision?.eligibility || []).some((e) => {
+      if (e.fit) return false;
+      const fatal = (e.reasons || []).filter((r) => r !== "health_degraded");
+      return fatal.length > 0 && fatal.every((r) => String(r).startsWith("max_usd:"));
+    });
+  }
+
   /** 402 for a request the account's credit (or daily cap) cannot cover in the worst case. */
   function shortBalanceError(ctx) {
     const r = ctx.reservation;
@@ -268,11 +280,25 @@ function createWiredGateway(options = {}) {
     }
   }
 
+  // What compression saved on this call, at the routed model's input list price. Billing uses
+  // it to cap the gateway fee when SC_CP_FEE_MODE=savings_cap.
+  function savedListUsd(ctx) {
+    const saved = Math.max(
+      0,
+      (Number(ctx.compression?.original_tokens) || 0) - (Number(ctx.compression?.retained_tokens) || 0)
+    );
+    const entry = saved > 0 ? catalog.get?.(ctx.model_routed) : null;
+    return entry ? priceUsd(entry, saved, 0) : 0;
+  }
+
   async function settleHold(ctx, actualUsd) {
     const r = ctx.reservation;
     if (!r?.id) return actualUsd;
     if (r.billing) {
-      const res = await billing.settle(r.id, actualUsd, { request_id: ctx.request_id });
+      const res = await billing.settle(r.id, actualUsd, {
+        request_id: ctx.request_id,
+        saved_list_usd: savedListUsd(ctx),
+      });
       r.state = "settled";
       return res?.charged_usd ?? actualUsd;
     }
@@ -758,7 +784,9 @@ function createWiredGateway(options = {}) {
 
       if (!decision.allow || !decision.model) {
         ctx.aborted = true;
-        ctx.error = shortBalanceError(ctx) || decision.error || { class: "rejected", message: "no_viable_model" };
+        ctx.error =
+          (budgetBlocked(decision) && shortBalanceError(ctx)) ||
+          decision.error || { class: "rejected", message: "no_viable_model" };
         await releaseHold(ctx);
         finalizeRecord(ctx, {
           error_class: "rejected",
@@ -1044,7 +1072,8 @@ function createWiredGateway(options = {}) {
             try {
               ctx.actual_usd = await settleHold(ctx, want);
             } catch (err) {
-              console.error("[cp] settle failed", ctx.request_id, err?.code || err?.message);
+              // Logged with the list-price amount so it can be reconciled by hand (CP_RUNBOOK).
+              console.error("[cp] settle failed", ctx.request_id, `list_usd=${want}`, err?.code || err?.message);
               ctx.billing_error = err?.code || err?.message || "settle_failed";
             }
           }
@@ -1079,7 +1108,7 @@ function createWiredGateway(options = {}) {
         actual = await settleHold(ctx, actual);
       } catch (err) {
         // The provider already answered; record the miss for reconciliation, still respond.
-        console.error("[cp] settle failed", ctx.request_id, err?.code || err?.message);
+        console.error("[cp] settle failed", ctx.request_id, `list_usd=${actual}`, err?.code || err?.message);
         ctx.billing_error = err?.code || err?.message || "settle_failed";
       }
       const response = {

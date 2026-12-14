@@ -11,6 +11,14 @@
  *                       sc_credit_balance_usd and adds it to today's spend (sc_cp_day).
  *   release(id)       — on any failure before settle; nothing is charged.
  *
+ * Callers pass provider list prices. The account pays list price plus the gateway fee
+ * (SC_CP_FEE_PCT, default 10%); hold() returns the list-price headroom so routing caps stay
+ * in list terms, and settle() returns what was actually charged (fee included).
+ * SC_CP_FEE_MODE=savings_cap caps each call's fee at what compression saved on it (at the
+ * routed model's input list price), so a call never costs more than sending it direct.
+ * The new-customer bonus (sc_first_pay_bonus_usd) is compression-only: gateway spend can
+ * use the balance above it, never the bonus itself, because model calls cost us real money.
+ *
  * Production billing runs on Auth custom claims (Firestore off). When the Firestore ledger
  * is the source of truth this bridge refuses to run rather than desync two balances.
  * Single-machine assumption: holds live in this process (the gateway runs one machine).
@@ -19,6 +27,7 @@
 const crypto = require("crypto");
 
 const DEFAULT_DAILY_CAP_USD = 25;
+const DEFAULT_FEE_PCT = 10;
 const MIN_HOLD_USD = 0.000001;
 const BILLING_URL = "https://www.supercompress.dev/dashboard#billing";
 
@@ -42,6 +51,26 @@ function dailyCapUsd(claims, env = process.env) {
   if (Number.isFinite(own) && own >= 0) return own;
   const envCap = Number(env.SC_CP_DAILY_CAP_USD);
   return Number.isFinite(envCap) && envCap >= 0 ? envCap : DEFAULT_DAILY_CAP_USD;
+}
+
+/** Gateway fee as a fraction (0.10 = 10%). SC_CP_FEE_PCT=0 turns it off; capped at 100%. */
+function gatewayFeeRate(env = process.env) {
+  const raw = env.SC_CP_FEE_PCT;
+  const pct = raw == null || raw === "" ? DEFAULT_FEE_PCT : Number(raw);
+  if (!Number.isFinite(pct) || pct < 0) return DEFAULT_FEE_PCT / 100;
+  return Math.min(pct, 100) / 100;
+}
+
+/** "flat" (default): fee on every call. "savings_cap": fee never above that call's savings. */
+function gatewayFeeMode(env = process.env) {
+  return String(env.SC_CP_FEE_MODE || "").trim().toLowerCase() === "savings_cap" ? "savings_cap" : "flat";
+}
+
+/** Balance the gateway may spend: everything above the unspent compression-only bonus. */
+function gatewaySpendableUsd(claims) {
+  const balance = Number(claims?.sc_credit_balance_usd) || 0;
+  const bonus = Math.max(0, Number(claims?.sc_first_pay_bonus_usd) || 0);
+  return roundUsd(Math.max(0, balance - Math.min(bonus, Math.max(0, balance))));
 }
 
 function daySpendUsd(claims, today = dayKey()) {
@@ -74,6 +103,15 @@ function createCreditBilling(deps = {}) {
     deps.claimsLedger || (() => require("./firebase-off").skipFirestore());
 
   const holds = new Map();
+  const feeRate = gatewayFeeRate(env);
+  const feeMode = gatewayFeeMode(env);
+  const withFee = (listUsd) => roundUsd((Number(listUsd) || 0) * (1 + feeRate));
+  function chargeFor(listUsd, savedUsd) {
+    const list = Math.max(0, Number(listUsd) || 0);
+    let fee = list * feeRate;
+    if (feeMode === "savings_cap") fee = Math.min(fee, Math.max(0, Number(savedUsd) || 0));
+    return roundUsd(list + fee);
+  }
   const now = deps.now || Date.now;
   // A hold a crashed or abandoned request never settled stops reserving balance after this
   // long, and is dropped after four times as long (a late settle inside that window still charges).
@@ -104,7 +142,7 @@ function createCreditBilling(deps = {}) {
       throw billingErr("billing_unavailable", "Billing unavailable", 503);
     }
     // Hard paywall: the gateway is a Pro feature (a 7-day free trial counts).
-    // Model spend itself is still paid from prepaid credits at list price.
+    // Model spend itself is paid from prepaid credits at list price plus the gateway fee.
     if (String(env.SC_CP_REQUIRE_PRO || "1") !== "0" && !claims.sc_comped) {
       const { isProActive } = require("./pro-plan");
       if (!isProActive(claims)) {
@@ -116,11 +154,14 @@ function createCreditBilling(deps = {}) {
       }
     }
     const pending = outstanding(uid);
-    const available = roundUsd((Number(claims.sc_credit_balance_usd) || 0) - pending);
+    const available = roundUsd(gatewaySpendableUsd(claims) - pending);
     if (available <= MIN_HOLD_USD) {
+      const bonusOnly = (Number(claims.sc_credit_balance_usd) || 0) - pending > MIN_HOLD_USD;
       throw billingErr(
         "credits_required",
-        `Model calls through the gateway are paid from prepaid credits. Add credits: ${BILLING_URL}`,
+        bonusOnly
+          ? `Your remaining balance is new-customer bonus credit, which covers compression only. Model calls need purchased credits: ${BILLING_URL}`
+          : `Model calls through the gateway are paid from prepaid credits. Add credits: ${BILLING_URL}`,
         402
       );
     }
@@ -128,17 +169,23 @@ function createCreditBilling(deps = {}) {
     if (capLeft <= MIN_HOLD_USD) {
       throw billingErr("daily_cap_reached", "Daily gateway spend cap reached for this account", 402);
     }
-    const amount = roundUsd(Math.min(Math.max(Number(amountUsd) || 0, MIN_HOLD_USD), available, capLeft));
+    // Holds reserve the charged amount (list + fee); the caller gets list-price headroom back.
+    const wanted = Math.max(withFee(amountUsd), MIN_HOLD_USD);
+    const amount = roundUsd(Math.min(wanted, available, capLeft));
     const id = `hold_${crypto.randomBytes(8).toString("hex")}`;
     holds.set(id, { uid, amount_usd: amount, at: now() });
-    return { id, amount_usd: amount };
+    // Uncapped holds hand back the exact list amount asked for, so fee rounding never
+    // looks like a partial hold to the caller.
+    const listUsd =
+      amount >= wanted ? roundUsd(Math.max(Number(amountUsd) || 0, MIN_HOLD_USD)) : roundUsd(amount / (1 + feeRate));
+    return { id, amount_usd: listUsd, charged_max_usd: amount };
   }
 
-  async function settle(id, actualUsd) {
+  async function settle(id, actualUsd, meta = {}) {
     const h = holds.get(id);
     if (!h) return { charged_usd: 0, already: true };
     holds.delete(id);
-    const want = roundUsd(Math.max(0, Number(actualUsd) || 0));
+    const want = chargeFor(actualUsd, meta?.saved_list_usd);
     if (!(want > 0)) return { charged_usd: 0 };
     let charged = 0;
     const today = dayKey();
@@ -172,5 +219,9 @@ module.exports = {
   processCreditBilling,
   dailyCapUsd,
   daySpendUsd,
+  gatewayFeeRate,
+  gatewayFeeMode,
+  gatewaySpendableUsd,
   DEFAULT_DAILY_CAP_USD,
+  DEFAULT_FEE_PCT,
 };

@@ -118,17 +118,21 @@ async function writeOpenAiSse(res, ctx) {
   // OpenAI clients that track usage ask for it with stream_options.include_usage: one last
   // chunk with empty choices and the token counts.
   if (ctx.normalized?.raw?.stream_options?.include_usage === true) {
-    const u = ctx.provider_result?.usage || {};
-    const prompt = Number(u.input_tokens) || 0;
-    const completion = Number(u.output_tokens) || 0;
-    send({
-      id,
-      object: "chat.completion.chunk",
-      created,
-      model,
-      choices: [],
-      usage: { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion },
-    });
+    // Counts come from the provider, or from the saved response on an idempotent replay.
+    // When neither reported usage, send null rather than claim a measured zero.
+    const u = ctx.provider_result?.usage;
+    const saved = ctx.idempotent_replay ? ctx.openai?.usage : null;
+    let usage = null;
+    if (u && ctx.provider_result?.usage_reported !== false && (u.input_tokens != null || u.output_tokens != null)) {
+      const prompt = Number(u.input_tokens) || 0;
+      const completion = Number(u.output_tokens) || 0;
+      usage = { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+    } else if (saved && (saved.prompt_tokens != null || saved.completion_tokens != null)) {
+      const prompt = Number(saved.prompt_tokens) || 0;
+      const completion = Number(saved.completion_tokens) || 0;
+      usage = { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+    }
+    send({ id, object: "chat.completion.chunk", created, model, choices: [], usage });
   }
   res.write("data: [DONE]\n\n");
   res.end();

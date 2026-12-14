@@ -18,7 +18,10 @@ Model spend comes out of the account's prepaid SuperCompress credit balance, the
 2. Each account has a daily gateway spend cap: `SC_CP_DAILY_CAP_USD` (default $25), or the
    per-account `sc_cp_daily_cap_usd` claim. Today's spend is the `sc_cp_day` claim.
 3. After the response, the actual cost (catalog price × reported usage, long-context rates
-   above the threshold) is charged, never more than the remaining balance. Failures before
+   above the threshold) plus the gateway fee (`SC_CP_FEE_PCT`, default 10%) is charged, never
+   more than the remaining balance. Holds reserve list price plus the fee.
+4. The new-customer bonus (`sc_first_pay_bonus_usd`) covers compression only: the gateway can
+   spend only the balance above it. A balance that is all bonus gets 402 `credits_required`. Failures before
    the provider answers release the hold and charge nothing.
 
 Holds and the idempotency replay cache are in-process: run **one machine**. Scaling out needs
@@ -64,6 +67,8 @@ Config (`fly.gateway.toml`, checked by `node scripts/check-control-plane-release
 | `SC_CP_LEDGER`, `SC_CP_TRACE`, `SC_CP_ROUTE` | `1` | approved; each needs `SC_CP_GATEWAY`. With routing on, a request naming a catalog model is served by that model (operator `fallbacks` only on provider failure); only `model: "auto"` lets the policy strategy pick. Unknown models are a 400 |
 | `SC_CP_RESERVE`, `SC_CP_ENTERPRISE`, `SC_CP_OPS` | `0` | not approved for launch |
 | `SC_CP_DAILY_CAP_USD` | `25` | default per-account daily cap |
+| `SC_CP_FEE_PCT` | `10` | gateway fee, percent of list price, added to every model charge; `0` turns it off |
+| `SC_CP_FEE_MODE` | unset (`flat`) | `savings_cap` caps each call's fee at what compression saved on it (routed model's input list price), so no call costs more than going direct; calls with nothing to compress pay list price only |
 | `SC_CP_NK_BUDGET_MS` | `1500` | Neural Keep budget inside a request; then the local compiler |
 | `SC_CP_UPSTREAM_TIMEOUT_MS` | `290000` | whole-response timeout per provider call |
 | `SC_SHUTDOWN_GRACE_MS` | `295000` | drain window after SIGTERM: above the upstream timeout, below Fly `kill_timeout` (300s), so streams running at deploy time finish and settle |

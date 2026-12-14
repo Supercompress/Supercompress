@@ -162,6 +162,7 @@ function createOpenAIProvider(options = {}) {
             if (json.usage) {
               acc.usage = mapUsage(json.usage);
               ctx.provider_result.usage = acc.usage;
+              ctx.provider_result.usage_reported = true;
             }
             if (out.content || out.tool_calls) yield out;
           }
@@ -182,6 +183,8 @@ function createOpenAIProvider(options = {}) {
         provider: name,
         output: { content: "" },
         usage: acc.usage,
+        // False until the upstream sends a usage event: the zeros above are placeholders.
+        usage_reported: false,
         finish_reason: null,
         stream: streamDeltas(),
       };
@@ -207,6 +210,7 @@ function createOpenAIProvider(options = {}) {
       },
       finish_reason: choice.finish_reason || null,
       usage: mapUsage(json.usage) || { input_tokens: 0, output_tokens: 0 },
+      usage_reported: Boolean(json.usage),
       raw: json,
     };
     return ctx;
