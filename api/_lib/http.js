@@ -52,13 +52,18 @@ function checkRateLimit(key, maxRequests, windowMs = RATE_LIMIT_WINDOW_MS) {
 /* ── Helpers ── */
 
 /**
- * Client IP for rate limits. Vercel overwrites X-Forwarded-For, so its first entry is
- * trusted there. Fly appends to whatever the client sent, so the first entry is
- * client-chosen; Fly's own Fly-Client-IP is the trusted value on Fly (FLY_APP_NAME set).
+ * Client IP for rate limits.
+ * - Gateway app on Fly (SC_API_SURFACE=gateway): clients connect to Fly directly, and Fly
+ *   appends to whatever X-Forwarded-For the client sent, so only Fly-Client-IP is trusted.
+ * - supercompress-api: website traffic arrives through Vercel rewrites, so Fly-Client-IP is
+ *   a shared Vercel egress address. Vercel overwrites X-Forwarded-For with the real client,
+ *   so its first entry is used (the pre-existing behaviour).
  * Off Fly, Fly-Client-IP is ignored: a client could send it.
  */
 function clientIp(req) {
-  const fly = process.env.FLY_APP_NAME && req.headers["fly-client-ip"];
+  const onFlyGateway =
+    process.env.FLY_APP_NAME && String(process.env.SC_API_SURFACE || "").trim() === "gateway";
+  const fly = onFlyGateway && req.headers["fly-client-ip"];
   if (fly) return String(fly).trim();
   return req.headers["x-forwarded-for"]?.split(",")[0]?.trim()
     || req.headers["x-real-ip"]
@@ -66,10 +71,6 @@ function clientIp(req) {
     || "unknown";
 }
 
-/**
- * Parse a form-encoded (URL-encoded) string into an object.
- * Handles + as space, decodes URI components.
- */
 function parseFormEncoded(str) {
   const result = {};
   if (!str) return result;
