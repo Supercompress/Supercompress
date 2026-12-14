@@ -219,8 +219,12 @@ function buildRequestObs(ctx = {}, opts = {}) {
     // The stream ended (client disconnect / upstream error) before the provider reported
     // full usage: fill the missing side from sizes we know, and say so.
     usage = usage || {};
-    if (!(Number(usage.output_tokens) > 0) && ctx.stream_chars > 0) {
-      usage.output_tokens = estimateTokensFromChars(ctx.stream_chars);
+    // A snapshot taken before the end (Anthropic's message_start says output_tokens: 1) is
+    // not final: when the stream ended early, count at least what was actually streamed.
+    const streamedOut = ctx.stream_chars > 0 ? estimateTokensFromChars(ctx.stream_chars) : 0;
+    const reportedOut = Number(usage.output_tokens) || 0;
+    if (streamedOut > reportedOut && (streamedEarlyEnd || !(reportedOut > 0))) {
+      usage.output_tokens = streamedOut;
       usageEstimated = true;
     }
     if (!(Number(usage.input_tokens) > 0) && ctx.input_tokens_sent_est > 0) {

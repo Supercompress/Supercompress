@@ -333,6 +333,11 @@ describe("streaming observability", () => {
     assert.equal(o.provider.input_tokens, 150, "input usage from message_start survives the disconnect");
     assert.equal(o.provider.cached_input_tokens, 30);
     assert.ok(o.provider.output_tokens >= 1);
+    // message_start's output_tokens: 1 is a snapshot, not the final count: the charge covers
+    // at least the text that was actually streamed before the disconnect.
+    assert.ok(ctx.stream_chars > 0);
+    assert.ok(o.provider.output_tokens > 1, `streamed output counted, got ${o.provider.output_tokens}`);
+    assert.equal(o.provider.usage_estimated, true);
     assert.equal(typeof o.provider.ttft_ms, "number");
     assert.ok(o.cost.list_usd > 0, "what the partial call cost at list price is recorded");
     // LAUNCH-2: the provider bills generated tokens whether or not the client stays, so a

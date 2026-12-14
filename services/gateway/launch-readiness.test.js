@@ -318,6 +318,56 @@ describe("launch blockers", () => {
     assert.ok(without.every((c) => !c.usage), "no usage chunk unless asked");
   });
 
+  it("LAUNCH-3b: an upstream that never reports usage gets usage: null, not measured zeros", async () => {
+    const gw = createWiredGateway({
+      provider: async (ctx) => {
+        ctx.provider_result = {
+          model: ctx.model_routed,
+          provider: "openai",
+          output: { content: "" },
+          usage: { input_tokens: 0, output_tokens: 0 },
+          usage_reported: false,
+          stream: (async function* () {
+            yield { content: "hello" };
+          })(),
+        };
+        return ctx;
+      },
+    });
+    const ctx = await gw.handleChatCompletions(
+      body({ stream: true, stream_options: { include_usage: true } }),
+      { org_id: "u", key_id: "k" }
+    );
+    const chunks = [];
+    await writeOpenAiSse({ setHeader() {}, write: (c) => chunks.push(c), end() { this.writableEnded = true; } }, ctx);
+    const last = chunks
+      .join("")
+      .split("\n\n")
+      .filter((l) => l.startsWith("data: {"))
+      .map((l) => JSON.parse(l.slice(6)))
+      .at(-1);
+    assert.deepEqual(last.choices, []);
+    assert.equal(last.usage, null);
+  });
+
+  it("LAUNCH-1b: a short balance does not turn a non-money routing failure into 402", async () => {
+    const low = fakeBilling(0.01);
+    const gw = createWiredGateway({
+      billing: low.billing,
+      enableRouting: true,
+      provider: okProvider(),
+      health: { "gpt-6-astra": "down" },
+    });
+    // Partial hold (worst case ~$0.83 vs $0.01) AND the named model is down: more credit
+    // would not help, so the caller must see the routing error, not "add credits".
+    const req = body({ model: "gpt-6-astra" });
+    delete req.max_tokens;
+    const ctx = await gw.handleChatCompletions(req, { org_id: "low", key_id: "k" });
+    assert.equal(ctx.aborted, true);
+    assert.notEqual(ctx.error.code, "credits_required", `got ${ctx.error.code}: ${ctx.error.message}`);
+    assert.equal(low.billing.outstanding("low"), 0);
+  });
+
   it("MONEY-1: provider failure releases the hold and charges nothing", async () => {
     const paid = fakeBilling(1);
     const gw = createWiredGateway({
