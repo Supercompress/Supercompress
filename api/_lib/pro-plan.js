@@ -106,14 +106,29 @@ function isPaywallCohortUser(owner, source = process.env) {
 }
 
 /**
+ * firebase-admin defines customClaims as read-only once an account has any claims,
+ * so assigning to it throws. Return a copy of the record with the new claims then.
+ */
+function withClaims(owner, customClaims) {
+  const own = Object.getOwnPropertyDescriptors(owner);
+  if (!own.customClaims || own.customClaims.writable) {
+    owner.customClaims = customClaims;
+    return owner;
+  }
+  own.customClaims = { value: customClaims, writable: true, enumerable: true, configurable: true };
+  return Object.create(Object.getPrototypeOf(owner), own);
+}
+
+/**
  * Mark a post-paywall account in memory (and persist the claim best-effort) so every
  * claims-only allowance check sees it. Existing accounts are never touched.
+ * Always use the returned owner: it may be a copy.
  */
 function applyPaywallCohort(owner, { persist = true, source = process.env } = {}) {
   if (!owner || !isPaywallCohortUser(owner, source)) return owner;
   const claims = owner.customClaims || {};
   if (claims.sc_paywall === 1) return owner;
-  owner.customClaims = { ...claims, sc_paywall: 1 };
+  owner = withClaims(owner, { ...claims, sc_paywall: 1 });
   if (persist && owner.uid) {
     try {
       const { patchUserClaims } = require("./billing-ledger");

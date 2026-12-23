@@ -128,7 +128,7 @@ async function handleGet(req, res, user) {
   const store = await loadStoreOrEmpty();
   initFirebaseAdmin();
   let owner = await admin.auth().getUser(user.uid).catch(() => ({ uid: user.uid, customClaims: {} }));
-  pro.applyPaywallCohort(owner);
+  owner = pro.applyPaywallCohort(owner);
   let claims = owner.customClaims || {};
 
   // Self-heal paid Checkout that never credited (webhook / Firestore outage).
@@ -146,7 +146,7 @@ async function handleGet(req, res, user) {
       });
       if (healed.applied > 0) {
         owner = await admin.auth().getUser(user.uid);
-        pro.applyPaywallCohort(owner, { persist: false });
+        owner = pro.applyPaywallCohort(owner, { persist: false });
         claims = owner.customClaims || {};
         console.log(
           `billing GET healed ${healed.applied} credit session(s) for ${user.uid}; balance=$${healed.credit_balance_usd}`
@@ -431,8 +431,8 @@ const PRO_RETURN_PATHS = { onboarding: "/onboard", dashboard: "/dashboard" };
 /** Pro subscription Checkout: 7-day trial (card required, auto-renew on) + sale coupon. */
 async function startProCheckout(res, user, body, existingSub, stripeBilling) {
   initFirebaseAdmin();
-  const owner = await admin.auth().getUser(user.uid);
-  pro.applyPaywallCohort(owner);
+  let owner = await admin.auth().getUser(user.uid);
+  owner = pro.applyPaywallCohort(owner);
   const claims = owner.customClaims || {};
   if (pro.isProActive(claims)) {
     return json(res, 409, { detail: "Pro is already active on this account.", already: true, pro: pro.proSummary(claims) });

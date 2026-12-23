@@ -7,6 +7,7 @@ const crypto = require("crypto");
 const admin = require("firebase-admin");
 const { initFirebaseAdmin } = require("./auth");
 const { KEY_PREFIX, hashApiKey, verifyApiKey } = require("./keys");
+const { skipFirestore } = require("./firebase-off");
 
 const KEY_UID_PREFIX = "sck_";
 const LINK_UID_PREFIX = "sc_lnk_";
@@ -227,6 +228,74 @@ async function listAuthPluginKeys(ownerUid) {
 }
 
 /**
+ * Device links while Firestore is off: held in process memory for the few seconds
+ * between browser sign-in and the CLI's next poll. The hosted API is one process on
+ * one machine; a restart mid-link just means running connect again. The raw secret
+ * is never written to Auth claims.
+ */
+const MEMORY_LINK_TTL_MS = 10 * 60 * 1000;
+const memoryLinks = new Map();
+
+function memoryLink(code) {
+  const id = linkUidFromCode(code);
+  const link = memoryLinks.get(id);
+  if (!link) return null;
+  if (Date.now() - link.at > MEMORY_LINK_TTL_MS) {
+    memoryLinks.delete(id);
+    return null;
+  }
+  return link;
+}
+
+/** One key per connect code, however often the dashboard retries or reloads. */
+const connectAttempts = new Map();
+
+/**
+ * Mint and store the key for a connect code exactly once per owner.
+ * Same owner + same code returns the first result; a failed store revokes the new key.
+ */
+async function linkDeviceOnce(code, ownerUid, { mint, source, agents }) {
+  const id = linkUidFromCode(code);
+  const now = Date.now();
+  for (const [k, v] of connectAttempts) {
+    if (now - v.at > MEMORY_LINK_TTL_MS) connectAttempts.delete(k);
+  }
+  const prior = connectAttempts.get(id);
+  if (prior) {
+    if (prior.ownerUid !== ownerUid) {
+      const err = new Error("This connection code was already used. Run connect again.");
+      err.status = 409;
+      throw err;
+    }
+    return prior.result;
+  }
+  const result = (async () => {
+    const key = await mint();
+    const secret = key?.secret || key?.full_key || null;
+    const keyId = key?.key?.id || null;
+    if (!secret || !String(secret).startsWith(KEY_PREFIX)) {
+      const err = new Error("Could not create account key");
+      err.status = 500;
+      throw err;
+    }
+    try {
+      await putDeviceLink(code, { ownerUid, secret, source, agents });
+    } catch (err) {
+      await revokeAuthPluginKey(ownerUid, keyId).catch(() => {});
+      throw err;
+    }
+    return { secret, keyId };
+  })();
+  connectAttempts.set(id, { ownerUid, result, at: now });
+  try {
+    return await result;
+  } catch (err) {
+    connectAttempts.delete(id);
+    throw err;
+  }
+}
+
+/**
  * Deposit linked device secret for CLI/MCP poll.
  * Raw sc_live_… secret is stored in Firestore only. Auth claims hold status
  * metadata (no live credential duplication).
@@ -234,6 +303,13 @@ async function listAuthPluginKeys(ownerUid) {
 async function putDeviceLink(code, { ownerUid, secret, source = "oauth", agents = [] }) {
   const uid = linkUidFromCode(code);
   const now = new Date().toISOString();
+  if (skipFirestore()) {
+    for (const [k, v] of memoryLinks) {
+      if (Date.now() - v.at > MEMORY_LINK_TTL_MS) memoryLinks.delete(k);
+    }
+    memoryLinks.set(uid, { secret, linked_at: now, at: Date.now() });
+    return { code: String(code).trim().toLowerCase(), status: "linked", linked_at: now };
+  }
   const existing = await auth().getUser(uid).catch(() => null);
   if (!existing) {
     await auth().createUser({
@@ -290,6 +366,20 @@ async function getDeviceLink(code) {
   const uid = linkUidFromCode(code);
   const codeNorm = String(code || "").trim().toLowerCase();
 
+  if (skipFirestore()) {
+    const link = memoryLink(code);
+    if (!link) return null;
+    return {
+      code: codeNorm,
+      status: link.secret ? "linked" : "consumed",
+      has_secret: Boolean(link.secret),
+      secret: null,
+      owner_uid: null,
+      linked_at: link.linked_at,
+      created_at: link.linked_at,
+    };
+  }
+
   if (initFirebaseAdmin()) {
     try {
       const snap = await admin.firestore().collection("device_links").doc(uid).get();
@@ -331,6 +421,11 @@ async function getDeviceLink(code) {
 /** Best-effort cleanup of Auth metadata after CLI has consumed the secret. */
 async function clearDeviceLinkSecret(code) {
   const uid = linkUidFromCode(code);
+  if (skipFirestore()) {
+    const link = memoryLinks.get(uid);
+    if (link) link.secret = null;
+    return;
+  }
   const user = await auth().getUser(uid).catch(() => null);
   if (!user) return;
   const c = { ...(user.customClaims || {}) };
@@ -352,6 +447,15 @@ async function clearDeviceLinkSecret(code) {
 async function consumeDeviceLinkSecret(code) {
   const normalized = String(code || "").trim().toLowerCase();
   if (!normalized) return null;
+
+  if (skipFirestore()) {
+    // Synchronous read-and-clear, so two polls cannot both take the secret.
+    const link = memoryLink(normalized);
+    if (!link?.secret) return null;
+    const out = { secret: link.secret, linked_at: link.linked_at, created_at: link.linked_at };
+    link.secret = null;
+    return out;
+  }
 
   if (!initFirebaseAdmin()) {
     const err = new Error("Device link consume requires Firestore");
@@ -409,6 +513,7 @@ module.exports = {
   createAuthPluginKey,
   revokeAuthPluginKey,
   listAuthPluginKeys,
+  linkDeviceOnce,
   putDeviceLink,
   getDeviceLink,
   clearDeviceLinkSecret,
