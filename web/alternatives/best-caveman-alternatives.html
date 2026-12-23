@@ -137,7 +137,7 @@
       "name": "Is there a free Caveman alternative?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. Headroom, RTK, built-in compaction and output limits are all free, and SuperCompress has a free tier of 1M tokens a month."
+        "text": "Yes. Headroom, RTK, built-in compaction and output limits are all free, and SuperCompress has a 7-day free trial."
       }
     }
   ]
@@ -214,7 +214,7 @@
     <h2 id="the-list">The alternatives</h2>
     <h3 id="supercompress">1. SuperCompress</h3>
     <p>SuperCompress attacks the input side. Before a large log, diff or tool result reaches the model, the hosted API keeps only the original lines that answer the current question. Because input usually dwarfs output in agent sessions, this is often where the bigger saving is, and replies stay as detailed as you like.</p>
-    <ul><li><strong>Best for:</strong> cutting the input tokens an agent or app sends: tool output, file reads, logs, MCP results, retrieved docs</li><li><strong>How it works:</strong> a hosted, query-aware model keeps the original lines that answer the current question, word for word, and drops the rest</li><li><strong>Runs:</strong> hosted API (<code>POST /api/v1/compress</code>) plus an MCP tool and hooks for coding agents</li><li><strong>Price:</strong> 1M free tokens a month, then $0.10 per million, per <a href="/dashboard?signup=1">the site</a></li></ul>
+    <ul><li><strong>Best for:</strong> cutting the input tokens an agent or app sends: tool output, file reads, logs, MCP results, retrieved docs</li><li><strong>How it works:</strong> a hosted, query-aware model keeps the original lines that answer the current question, word for word, and drops the rest</li><li><strong>Runs:</strong> hosted API (<code>POST /api/v1/compress</code>) plus an MCP tool and hooks for coding agents</li><li><strong>Price:</strong> 7-day free trial, then $10 a month, per <a href="/dashboard?signup=1">the site</a></li></ul>
 <h3 id="headroom">2. <a href="https://github.com/chopratejas/headroom" rel="noopener" target="_blank">Headroom</a></h3>
     <p>Headroom is the open-source way to compress the same input locally, with the originals kept retrievable. Choose it if you want everything on your own machine.</p>
     <ul><li><strong>Best for:</strong> teams that want an open-source compression layer they run themselves</li><li><strong>How it works:</strong> content-type compressors for JSON, logs, code, search results and history, with the originals kept so the model can ask for them back</li><li><strong>Runs:</strong> locally, as a Python or TypeScript library, a proxy, an MCP server or an agent wrapper (<code>headroom wrap claude</code>)</li><li><strong>Licence:</strong> Apache 2.0</li></ul>
@@ -237,7 +237,7 @@
     <h2 id="comparison">Side by side</h2>
     <table>
       <thead><tr><th>Option</th><th>Cuts</th><th>Runs</th><th>Cost to start</th></tr></thead>
-      <tbody><tr><td>Caveman skill</td><td>Output (replies)</td><td>Local</td><td>Free</td></tr><tr><td>SuperCompress</td><td>Input context</td><td>Hosted</td><td>Free tier</td></tr><tr><td>Headroom</td><td>Input context</td><td>Local</td><td>Free</td></tr><tr><td>Context Mode</td><td>Tool and MCP output</td><td>Local</td><td>Free</td></tr><tr><td>RTK</td><td>Shell output</td><td>Local</td><td>Free</td></tr><tr><td>/compact</td><td>Session history</td><td>Inside the agent</td><td>No install; one model call per compaction</td></tr><tr><td>Output limits</td><td>Output</td><td>Your app or prompt</td><td>Free</td></tr><tr><td>Caveman Cloud</td><td>Spend visibility, governance</td><td>Hosted</td><td>Free for one person</td></tr></tbody>
+      <tbody><tr><td>Caveman skill</td><td>Output (replies)</td><td>Local</td><td>Free</td></tr><tr><td>SuperCompress</td><td>Input context</td><td>Hosted</td><td>Free trial, then paid</td></tr><tr><td>Headroom</td><td>Input context</td><td>Local</td><td>Free</td></tr><tr><td>Context Mode</td><td>Tool and MCP output</td><td>Local</td><td>Free</td></tr><tr><td>RTK</td><td>Shell output</td><td>Local</td><td>Free</td></tr><tr><td>/compact</td><td>Session history</td><td>Inside the agent</td><td>No install; one model call per compaction</td></tr><tr><td>Output limits</td><td>Output</td><td>Your app or prompt</td><td>Free</td></tr><tr><td>Caveman Cloud</td><td>Spend visibility, governance</td><td>Hosted</td><td>Free for one person</td></tr></tbody>
     </table>
     <h2 id="measure">How to pick fairly</h2>
     <p>Every tool here publishes its own headline numbers, and independent studies have found that fewer tokens do not always mean a smaller bill once prompt caching, retries and extra agent turns are counted (see <a href="https://arxiv.org/abs/2607.12161" rel="noopener" target="_blank">PointFive's end-to-end study</a> and <a href="https://blog.jetbrains.com/ai/2026/07/rtk-claude-code-token-savings/" rel="noopener" target="_blank">JetBrains' rtk trial</a>; neither tested SuperCompress). Run the same tasks with and without a tool, check that the tasks still succeed, and compare your provider bill per finished task. That test matters more than any list, including this one.</p>
@@ -254,7 +254,7 @@
     <h3>Can I use Caveman and SuperCompress together?</h3>
     <p>Yes. They work on different sides of the conversation: Caveman shortens replies, SuperCompress shrinks the context the agent reads.</p>
     <h3>Is there a free Caveman alternative?</h3>
-    <p>Yes. Headroom, RTK, built-in compaction and output limits are all free, and SuperCompress has a free tier of 1M tokens a month.</p>
+    <p>Yes. Headroom, RTK, built-in compaction and output limits are all free, and SuperCompress has a 7-day free trial.</p>
     <p class="seo-cta-row">
       <a class="df-nav-cta" href="/dashboard?signup=1">Get API key</a>
       <a href="https://docs.supercompress.dev/coding-agents">Coding agents guide</a>

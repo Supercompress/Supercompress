@@ -605,9 +605,9 @@
 <!-- Auth -->
     <section class="dash-auth" id="view-auth">
       <div class="dash-auth-card">
-        <p class="dash-section-label">Free to start</p>
-        <h1 id="auth-title">Get your free API key</h1>
-        <p class="dash-auth-sub" id="auth-subtitle">7-day free trial of Pro. Google takes one click, your key is ready instantly.</p>
+        <p class="dash-section-label">7-day free trial</p>
+        <h1 id="auth-title">Get your API key</h1>
+        <p class="dash-auth-sub" id="auth-subtitle">7-day free trial, then $10/mo. Card required, cancel anytime. Google sign-up takes one click.</p>
 
         <div id="firebase-auth-area">
           <button type="button" class="dash-btn-google" id="btn-google">
@@ -630,7 +630,7 @@
             <label class="dash-field-label" for="auth-password">Password</label>
             <input class="dash-field-input" id="auth-password" type="password" required minlength="6" autocomplete="new-password" placeholder="At least 6 characters" />
             <button type="button" class="btn-link-muted dash-forgot-password hidden" id="btn-forgot-password">Forgot password?</button>
-            <button type="submit" class="btn-brand dash-auth-submit" id="auth-submit">Create free account</button>
+            <button type="submit" class="btn-brand dash-auth-submit" id="auth-submit">Create account</button>
           </form>
           <p class="dash-auth-sub" style="margin-top:14px;font-size:12px;line-height:1.5">By continuing, you agree to our <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.</p>
         </div>
@@ -958,7 +958,7 @@ npm exec supercompress setup</pre>
           </div>
 
           <div class="dash-plans-grid" id="plans-grid">
-            <div class="dash-plan-card" data-plan="free">
+            <div class="dash-plan-card hidden" data-plan="free">
               <div class="dash-plan-badge">Included free</div>
               <div class="dash-plan-price">1M<span> free / mo</span></div>
               <ul class="dash-plan-features">
@@ -1057,7 +1057,7 @@ npm exec supercompress setup</pre>
   <div class="dash-modal hidden" id="modal-credits">
     <div class="dash-modal-card dash-modal-card--credits">
       <h2 id="credits-modal-title">Add credits</h2>
-      <p class="dash-credits-lead" id="credits-modal-lead">$0.10 = 1M tokens after your free monthly allowance. Minimum load $10 (~100M tokens).</p>
+      <p class="dash-credits-lead" id="credits-modal-lead">$0.10 = 1M tokens. Minimum load $10 (~100M tokens).</p>
       <div class="dash-credits-presets" id="credits-presets" role="group" aria-label="Suggested amounts">
         <button type="button" class="dash-credits-preset" data-amount="10">$10</button>
         <button type="button" class="dash-credits-preset" data-amount="20">$20</button>
@@ -1164,7 +1164,7 @@ npm exec supercompress setup</pre>
   <script src="/assets/js/dither-kit-lite.js?v=18"></script>
   <script src="/assets/js/analytics-data.js?v=7"></script>
   <script src="/assets/js/dashboard-analytics.js?v=6"></script>
-  <script type="module" src="/assets/js/dashboard-api.js?v=64"></script>
+  <script type="module" src="/assets/js/dashboard-api.js?v=65"></script>
   <script src="assets/js/affiliate-track.js?v=1"></script>
   <script src="/assets/js/site-chrome.js?v=13"></script>
 </body>

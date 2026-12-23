@@ -71,6 +71,6 @@ Run `supercompress uninstall`. It removes only the entries SuperCompress added.
 
 ### Where is pricing?
 
-Current plans and your free allowance are shown in the [dashboard](https://www.supercompress.dev/dashboard?signup=1).
+Current plans are shown in the [dashboard](https://www.supercompress.dev/dashboard?signup=1).
 
 [Get API key](https://www.supercompress.dev/dashboard?signup=1) [Coding agents guide](https://docs.supercompress.dev/coding-agents) [All coding agents](https://www.supercompress.dev/coding-agent-token-usage)
