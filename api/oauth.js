@@ -170,8 +170,9 @@ async function handleApprove(req, res) {
   const resource = String(body.resource || MCP_RESOURCE);
   const scope = String(body.scope || "mcp");
 
+  let key = null;
   try {
-    const key = await mintMcpKey(user.uid);
+    key = await mintMcpKey(user.uid);
     const secret = key.secret || key.full_key || null;
     if (!secret || !String(secret).startsWith("sc_")) {
       return oauthError(res, 500, "server_error", "Could not create MCP credential");
@@ -198,6 +199,11 @@ async function handleApprove(req, res) {
       expires_in: result.expires_in,
     });
   } catch (err) {
+    // Don't leave a key behind for an authorization that never completed.
+    if (key?.key?.id) {
+      const { revokeAuthPluginKey } = require("./_lib/auth-connect");
+      await revokeAuthPluginKey(user.uid, key.key.id).catch(() => {});
+    }
     return oauthError(res, err.status || 400, err.code || "invalid_request", err.message);
   }
 }

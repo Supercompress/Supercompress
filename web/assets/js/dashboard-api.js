@@ -242,6 +242,8 @@ async function ensureFreshToken(force = false) {
       if (isAuthNetworkError(err)) {
         throw new Error(AUTH_NETWORK_MESSAGE);
       }
+      // Firebase signs this browser out when the session was revoked; say why.
+      setError(friendlyAuthError(err));
       throw err;
     }
   }
@@ -263,7 +265,11 @@ function authErrorCode(err) {
 }
 
 function friendlyAuthError(err, { intent = "auth" } = {}) {
-  if (isAuthNetworkError(err)) return AUTH_NETWORK_MESSAGE;
+  if (isAuthNetworkError(err)) {
+    return intent === "google"
+      ? "Couldn’t reach Google sign-in. Check your connection, VPN or ad blocker, then try again, or use email and password."
+      : AUTH_NETWORK_MESSAGE;
+  }
   const code = authErrorCode(err);
   switch (code) {
     case "auth/email-already-in-use":
@@ -282,6 +288,8 @@ function friendlyAuthError(err, { intent = "auth" } = {}) {
         : "Incorrect email or password.";
     case "auth/too-many-requests":
       return "Too many sign-in attempts. Wait a few minutes, then try again — or use Continue with Google.";
+    case "auth/user-token-expired":
+      return "Your session ended because the account password or sign-in changed. Log in again.";
     case "auth/user-disabled":
       return "This account has been disabled. Contact support if that seems wrong.";
     case "auth/popup-closed-by-user":
@@ -329,10 +337,17 @@ async function signInWithGoogleResilient(authInstance, provider) {
   try {
     return await signInWithPopup(authInstance, provider);
   } catch (err) {
-    if (!shouldFallbackGoogleRedirect(err)) throw err;
+    // With a cross-origin authDomain, browsers that partition storage drop the redirect
+    // result and the user lands back on this page signed out with no error. Surface the
+    // popup error instead; it says what to do.
+    if (!shouldFallbackGoogleRedirect(err) || !redirectSignInWorks()) throw err;
   }
   await signInWithRedirect(authInstance, provider);
   return null;
+}
+
+function redirectSignInWorks() {
+  return String(cfg?.authDomain || "") === window.location.host;
 }
 
 async function getUserToken(user, retries = 2) {
