@@ -461,7 +461,7 @@ async function revokeKey(ownerUid, keyUid) {
 async function authenticateKey(secret) {
   const result = await authenticateKeyInner(secret);
   try {
-    require("./pro-plan").applyPaywallCohort(result?.owner);
+    if (result?.owner) result.owner = require("./pro-plan").applyPaywallCohort(result.owner);
   } catch (err) {
     console.warn("paywall cohort check skipped:", err.message || err);
   }

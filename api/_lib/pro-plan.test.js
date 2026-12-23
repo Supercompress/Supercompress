@@ -52,6 +52,21 @@ describe("paywall cohort", () => {
     pro.applyPaywallCohort(old, { persist: false, source: {} });
     assert.equal(old.customClaims.sc_paywall, undefined);
   });
+
+  it("applyPaywallCohort handles real UserRecords, whose claims are read-only", () => {
+    const { UserRecord } = require("firebase-admin/auth");
+    const record = new UserRecord({
+      localId: "u1",
+      email: "new@example.com",
+      createdAt: String(Date.parse("Mon, 30 Nov 2026 00:00:00 GMT")),
+      customAttributes: JSON.stringify({ sc_key_ids: ["sck_1"] }),
+    });
+    const stamped = pro.applyPaywallCohort(record, { persist: false, source: {} });
+    assert.equal(stamped.customClaims.sc_paywall, 1);
+    assert.deepEqual(stamped.customClaims.sc_key_ids, ["sck_1"]);
+    assert.equal(stamped.uid, "u1");
+    assert.equal(stamped.email, "new@example.com");
+  });
 });
 
 describe("allowance", () => {

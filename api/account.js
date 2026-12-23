@@ -274,8 +274,8 @@ async function handleConnectDevice(req, res) {
 
   try {
     const user = await verifyUser(req);
-    const owner = await admin.auth().getUser(user.uid).catch(() => ({ uid: user.uid, customClaims: {} }));
-    require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
+    let owner = await admin.auth().getUser(user.uid).catch(() => ({ uid: user.uid, customClaims: {} }));
+    owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
     const plan = getPlan(owner.customClaims?.sc_plan || "free");
     const body = readBody(req) || {};
     const source = String(body.source || "oauth").trim().slice(0, 40) || "oauth";
@@ -321,7 +321,7 @@ async function handleUsage(req, res) {
       const user = await verifyUser(req);
       ownerUid = user.uid;
       owner = await admin.auth().getUser(user.uid);
-      require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
+      owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
     }
 
     const { loadCodingAgentUsage, loadAgentPluginLink } = require("./_lib/store");
@@ -416,8 +416,8 @@ async function resolveOwnerFromReq(req) {
     };
   }
   const user = await verifyUser(req);
-  const owner = await admin.auth().getUser(user.uid);
-  require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
+  let owner = await admin.auth().getUser(user.uid);
+  owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
   return { uid: user.uid, owner, via: "firebase", key_prefix: null };
 }
 
@@ -886,8 +886,8 @@ module.exports = async (req, res) => {
       const admin = require("firebase-admin");
       const { initFirebaseAdmin } = require("./_lib/auth");
       initFirebaseAdmin();
-      const owner = await admin.auth().getUser(user.uid);
-      require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
+      let owner = await admin.auth().getUser(user.uid);
+      owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
       const claims = owner.customClaims || {};
       const onboard = require("./_lib/onboarding");
 

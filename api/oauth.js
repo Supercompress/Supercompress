@@ -74,8 +74,8 @@ async function mintMcpKey(ownerUid) {
   const admin = require("firebase-admin");
   const { getPlan } = require("./_lib/stripe");
   const { createAuthPluginKey, revokeAuthPluginKey, listAuthPluginKeys } = require("./_lib/auth-connect");
-  const owner = await admin.auth().getUser(ownerUid).catch(() => ({ uid: ownerUid, customClaims: {} }));
-  require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
+  let owner = await admin.auth().getUser(ownerUid).catch(() => ({ uid: ownerUid, customClaims: {} }));
+  owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
   const plan = getPlan(owner.customClaims?.sc_plan || "free");
   const maxKeys = plan.max_keys || 10;
   try {
