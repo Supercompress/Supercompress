@@ -220,7 +220,7 @@ Optional header: `Idempotency-Key`. A retry with the same key and the same body 
 | --- | --- |
 | 200 | Success. |
 | 401 | Missing or invalid API key. |
-| 402 | Free allowance or credits exhausted. Add credits in the dashboard. |
+| 402 | Allowance or credits exhausted. Add credits in the dashboard. |
 | 405 | Wrong method (compression is POST-only). |
 | 409 | A request with the same `Idempotency-Key` is still in progress. |
 | 410 | Deprecated mode requested (`mode: "fixed"`). Omit `mode` and `budget_ratio`. |
@@ -232,10 +232,10 @@ Optional header: `Idempotency-Key`. A retry with the same key and the same body 
 
 Call SuperCompress right before the model call, on the parts that grow: retrieved chunks, tool results, transcripts and older chat history. Keep the system prompt and the latest user message as they are, and send the user message as `query`. Then pass `compressed_text` to your model in place of the raw context.
 
-## Free tier and billing
+## Plans and billing
 
-- The hosted service includes a monthly free allowance. See the Terms of Service: https://www.supercompress.dev/terms#billing.
-- Usage past the free allowance is billed through prepaid credits in the dashboard. Current plans are shown in the dashboard.
+- New accounts start with a 7-day free trial (card required), then Pro at $10/mo. See the Terms of Service: https://www.supercompress.dev/terms#billing.
+- Usage past your plan is billed through prepaid credits in the dashboard. Current plans are shown in the dashboard.
 - There are no seat plans. Usage is metered per account and shown per agent in the dashboard.
 
 ## Privacy and data handling
@@ -604,7 +604,7 @@ Q: How do I uninstall it?
 A: Run supercompress uninstall. It removes only the entries SuperCompress added.
 
 Q: Where is pricing?
-A: Current plans and your free allowance are shown in the dashboard.
+A: Current plans are shown in the dashboard.
 
 ## Alternatives and comparisons
 

@@ -86,7 +86,7 @@ These approaches can be combined. The habits above shrink what goes in, and Supe
 
 ## Pricing
 
-Current plans and your free allowance are shown in the [dashboard](https://www.supercompress.dev/dashboard?signup=1).
+Current plans are shown in the [dashboard](https://www.supercompress.dev/dashboard?signup=1).
 
 ## FAQ
 

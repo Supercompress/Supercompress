@@ -1327,7 +1327,7 @@ function renderPaygNudge(sub) {
   } else if (hasUse) {
     tone = "";
     copy =
-      "Nice — first compress landed. Add credits so compression never hard-stops. You still get 1M free, then $0.10/1M.";
+      "Nice — first compress landed. Add credits so compression never hard-stops. $0.10/1M" + (freeCap > 0 ? " after your free allowance." : ".");
   } else {
     banner.classList.add("hidden");
     banner.innerHTML = "";
@@ -1434,12 +1434,14 @@ function renderSubscription(sub) {
   const overageUsd = Number(sub.estimated_overage_usd || 0);
   const billable = sub.billable_tokens || Math.max(0, used - freeCap);
 
-  const title = limitHit ? "Paused — credits needed" : payg || creditWallet ? "Pay as you go" : "Free allowance";
+  const title = limitHit ? "Paused — credits needed" : payg || creditWallet ? "Pay as you go" : freeCap > 0 ? "Free allowance" : "No plan yet";
   const badge = limitHit ? "LOCKED" : payg || creditWallet
     ? (sub.cancel_at_period_end ? "cancels at period end" : (sub.status || "active"))
-    : "free";
+    : freeCap > 0 ? "free" : "not started";
 
   const trialRequired = Boolean(sub.trial_required);
+  // Accounts without a monthly allowance should not be shown the 1M free plan.
+  document.querySelector('#plans-grid [data-plan="free"]')?.classList.toggle("hidden", !(freeCap > 0));
   statusCard.innerHTML = `
     ${renderProCard(sub)}
     ${limitHit && !trialRequired ? `
@@ -1459,7 +1461,7 @@ function renderSubscription(sub) {
             ? `<span style="margin-left:8px;font-size:13px;color:var(--text-body)">Credit balance <strong>$${creditBalance.toFixed(2)}</strong></span>`
             : payg && sub.has_active_subscription
               ? `<span style="margin-left:8px;font-size:13px;color:var(--text-body)">Period ends ${formatDate(sub.period_end)}</span>`
-              : `<span style="margin-left:8px;font-size:13px;color:var(--text-body)">1M free tokens each month · then $0.10 / 1M</span>`
+              : `<span style="margin-left:8px;font-size:13px;color:var(--text-body)">${freeCap > 0 ? `${formatNum(freeCap)} free tokens each month · then $0.10 / 1M` : "Start a free trial or add credits to compress"}</span>`
           }
         </p>
       </div>
@@ -1477,7 +1479,7 @@ function renderSubscription(sub) {
         }
       </div>
     </div>
-    <div class="dash-billing-usage-bar-wrap">
+    ${freeCap > 0 ? `<div class="dash-billing-usage-bar-wrap">
       <div class="dash-billing-usage-bar-label">
         <span><strong>${formatNum(freeUsed)}</strong> / ${formatNum(freeCap)} free tokens used</span>
         <span>${pct}%</span>
@@ -1485,14 +1487,14 @@ function renderSubscription(sub) {
       <div class="dash-billing-usage-track" data-usage-pct="${pct}" data-usage-color="${meterColor}">
         <div class="dash-billing-usage-fill ${fillClass}" style="width:${pct}%"></div>
       </div>
-    </div>
+    </div>` : ""}
     ${creditWallet || hasCreditBalance
-      ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">Prepaid wallet at $0.10 / 1M after free. Load $${Number(sub.min_credit_limit_usd || 10)}+ (about ${Math.round(Number(sub.min_credit_limit_usd || 10) / Number(sub.usd_per_million || 0.1))}M+ tokens).</p>`
+      ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">Prepaid wallet at $0.10 / 1M${freeCap > 0 ? " after free" : ""}. Load $${Number(sub.min_credit_limit_usd || 10)}+ (about ${Math.round(Number(sub.min_credit_limit_usd || 10) / Number(sub.usd_per_million || 0.1))}M+ tokens).</p>`
       : payg && billable > 0
       ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">Overage this month: <strong>${formatNum(billable)}</strong> tokens (~$${overageUsd.toFixed(2)} estimated)</p>`
       : payg
-        ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">No overage yet. Usage beyond 1M bills at $0.10 / 1M tokens.</p>`
-        : pct >= 100
+        ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">No overage yet. Usage${freeCap > 0 ? ` beyond ${formatNum(freeCap)}` : ""} bills at $0.10 / 1M tokens.</p>`
+        : pct >= 100 && freeCap > 0
           ? `<p style="margin:12px 0 0;font-size:14px;color:#b91c1c;font-weight:600">Free allowance used. Add credits to keep compressing.</p>`
           : ""
     }
@@ -1583,11 +1585,12 @@ function openCreditsModal() {
   const payg = !!(lastBillingSub?.payg_enabled || lastBillingSub?.credit_wallet);
   const balance = Number(lastBillingSub?.credit_balance_usd || 0);
 
+  const afterFree = Number(lastBillingSub?.free_tokens_per_month ?? 1_000_000) > 0;
   if (title) title.textContent = payg ? "Add credits" : "Unlock with credits";
   if (lead) {
     lead.textContent = payg
-      ? `Balance $${balance.toFixed(2)}. $0.10 = 1M tokens after free. $10 ≈ ${Math.round(10 / rate)}M tokens.`
-      : `$0.10 = 1M tokens after your free monthly allowance. $10 ≈ ${Math.round(10 / rate)}M tokens.`;
+      ? `Balance $${balance.toFixed(2)}. $0.10 = 1M tokens${afterFree ? " after free" : ""}. $10 ≈ ${Math.round(10 / rate)}M tokens.`
+      : `$0.10 = 1M tokens${afterFree ? " after your free monthly allowance" : ""}. $10 ≈ ${Math.round(10 / rate)}M tokens.`;
   }
   if (input) {
     input.min = String(min);
@@ -1731,7 +1734,7 @@ async function handleManageBilling() {
 }
 
 async function handleCancelSubscription() {
-  if (!confirm("Disable pay-as-you-go? You'll keep access until the end of the current billing period, then return to the free 1M token allowance.")) {
+  if (!confirm("Disable pay-as-you-go? You'll keep access until the end of the current billing period.")) {
     return;
   }
   try {
@@ -2622,7 +2625,7 @@ async function initFirebaseAuth() {
       t.classList.toggle("active", t.dataset.tab === authTab);
     });
     const submit = $("auth-submit");
-    if (submit) submit.textContent = authTab === "signup" ? "Create free account" : "Log in";
+    if (submit) submit.textContent = authTab === "signup" ? "Create account" : "Log in";
     const pw = $("auth-password");
     if (pw) pw.autocomplete = authTab === "signup" ? "new-password" : "current-password";
     const forgot = $("btn-forgot-password");
@@ -2635,14 +2638,14 @@ async function initFirebaseAuth() {
       const title = $("auth-title");
       const subtitle = $("auth-subtitle");
       const label = document.querySelector(".dash-auth-card .dash-section-label");
-      if (label) label.textContent = authTab === "signup" ? "Free to start" : "Welcome back";
+      if (label) label.textContent = authTab === "signup" ? "7-day free trial" : "Welcome back";
       if (title) {
-        title.textContent = authTab === "signup" ? "Get your free API key" : "Log in";
+        title.textContent = authTab === "signup" ? "Get your API key" : "Log in";
       }
       if (subtitle) {
         subtitle.textContent =
           authTab === "signup"
-            ? "1M free tokens/mo · then $0.10/1M. Google takes one click — your key is ready instantly."
+            ? "7-day free trial, then $10/mo. Card required, cancel anytime. Google sign-up takes one click."
             : "Sign in to manage API keys, usage, and billing.";
       }
       document.querySelectorAll(".dash-auth-tab").forEach((t) => {
