@@ -35,6 +35,6 @@
     "supercompress-proxy": "^0.5.40"
   },
   "overrides": {
-    "ip-address": "10.3.1"
+    "ip-address": "10.7.4"
   }
 }
