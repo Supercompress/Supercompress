@@ -174,8 +174,10 @@ function createPostgresLedgerStore(options = {}) {
     const r = await p.query("SELECT * FROM sc_cp_ledger ORDER BY created_at DESC LIMIT 5000");
     for (const row of r.rows) {
       const rec = rowToRec(row);
+      // Rows touched since this process started are newer here than in the table.
+      if (mem.has(rec.id)) continue;
       mem.set(rec.id, rec);
-      if (rec.idempotency_key) byIdem.set(rec.idempotency_key, rec.id);
+      if (rec.idempotency_key && !byIdem.has(rec.idempotency_key)) byIdem.set(rec.idempotency_key, rec.id);
     }
     hydrated = true;
   }
@@ -229,15 +231,34 @@ function createPostgresLedgerStore(options = {}) {
 
   async function flushOne(id) {
     const rec = mem.get(id);
-    if (!rec) return;
-    await upsert(rec);
+    if (!rec || !pending.has(id)) return;
+    // Cleared first, so a change made while this write runs is queued again.
     pending.delete(id);
+    try {
+      await upsert(rec);
+    } catch (err) {
+      pending.add(id);
+      throw err;
+    }
   }
 
   async function flush() {
     await hydrate();
-    const ids = [...pending];
-    for (const id of ids) await flushOne(id);
+    // Through the same queue as background writes: two writes of one row must not overlap,
+    // or the older one can land last.
+    const work = flushChain.then(async () => {
+      let failed = null;
+      for (const id of [...pending]) {
+        try {
+          await flushOne(id);
+        } catch (err) {
+          failed = failed || err;
+        }
+      }
+      if (failed) throw failed;
+    });
+    flushChain = work.catch(() => {});
+    await work;
   }
 
   function transition(id, to, patch = {}) {

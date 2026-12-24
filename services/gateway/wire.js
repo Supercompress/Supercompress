@@ -339,9 +339,11 @@ function createWiredGateway(options = {}) {
         request_id: ctx.request_id,
         saved_list_usd: savedListUsd(ctx),
         // A charge that lands on a later retry still belongs on this request's ledger row.
-        on_recovered: (usd) => {
+        on_recovered: async (usd) => {
           ctx.actual_usd = usd;
-          if (enableLedger && ledger.get(ctx.request_id)) ledger.finalize(ctx.request_id, { actual_usd: usd });
+          if (!enableLedger || !ledger.get(ctx.request_id)) return;
+          ledger.finalize(ctx.request_id, { actual_usd: usd });
+          if (typeof ledger.flush === "function") await ledger.flush();
         },
       });
       r.state = "settled";
