@@ -419,3 +419,128 @@ describe("shared machine", () => {
     }
   });
 });
+
+describe("audit follow-up", () => {
+  const conflict = () => Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
+
+  it("a bare API key (no Bearer) still has its body read", async (t) => {
+    let seen;
+    const server = createServer(() => ({
+      bearerFirst: true,
+      handler: async (req, res) => { seen = req.body; res.end("{}"); },
+    }));
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const post = (authorization) =>
+      fetch(url, { method: "POST", headers: { authorization, "content-type": "application/json" }, body: '{"a":1}' });
+    await post("sc_live_x");
+    assert.deepEqual(seen, { a: 1 });
+    await post("nope");
+    assert.deepEqual(seen, {});
+  });
+
+  it("shutdown can wait for work a handler does after its response ended", async (t) => {
+    let done = false;
+    const server = createServer(() => ({
+      handler: async (_req, res) => { res.end("{}"); await tick(60); done = true; },
+    }));
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    await fetch(`http://127.0.0.1:${server.address().port}/`);
+    assert.equal(done, false);
+    await server.settled();
+    assert.equal(done, true);
+  });
+
+  it("a settle that lands during a fresh balance read is not subtracted twice", async () => {
+    let claims = { sc_credit_balance_usd: 5, sc_pro: "active" };
+    let onRead = async () => {};
+    const billing = createCreditBilling({
+      env: { SC_CP_FEE_PCT: "0" },
+      claimsLedger: () => true,
+      getClaims: async () => { await onRead(); return claims; },
+      patchClaims: async (_uid, m) => (claims = m(claims)),
+    });
+    const first = await billing.hold("o", 3);
+    onRead = async () => { onRead = async () => {}; await billing.settle(first.id, 3); };
+    const second = await billing.hold("o", 1.5);
+    assert.equal(second.amount_usd, 1.5);
+  });
+
+  it("charge tags are long enough not to collide", async () => {
+    const s = setup(async () => ok());
+    await s.gw.handleChatCompletions(body(), AUTH);
+    assert.match(s.state.claims.sc_cp_day.t[0], /^[\w-]{8}$/);
+  });
+
+  it("drain waits for a recovered charge to reach the ledger, and a ledger failure keeps it charged", async () => {
+    for (const broken of [false, true]) {
+      let claims = { sc_credit_balance_usd: 5, sc_pro: "active" };
+      let writes = 0;
+      let saved = false;
+      const billing = createCreditBilling({
+        env: {},
+        retryDelaysMs: [60_000],
+        claimsLedger: () => true,
+        getClaims: async () => claims,
+        patchClaims: async (_uid, m) => { if (++writes === 1) throw conflict(); claims = m(claims); },
+      });
+      const h = await billing.hold("o", 1);
+      const on_recovered = async () => { await tick(20); if (broken) throw conflict(); saved = true; };
+      await assert.rejects(billing.settle(h.id, 1, { on_recovered }));
+      await billing.drain();
+      assert.equal(saved, !broken);
+      assert.equal(writes, 2);
+      assert.ok(claims.sc_credit_balance_usd < 4);
+    }
+  });
+
+  function slowPool({ rows = [], delays = [] } = {}) {
+    const saved = [];
+    let n = 0;
+    return { saved, async query(sql, args) {
+      if (/^\s*INSERT INTO sc_cp_ledger/.test(sql)) {
+        await tick(delays[n++] || 0);
+        saved.push(args[6]);
+      }
+      return { rows: /^SELECT \*/.test(sql) ? rows : [] };
+    } };
+  }
+
+  it("Postgres ledger: an older write cannot land on top of a newer one", async () => {
+    const pool = slowPool({ delays: [40] });
+    const store = createPostgresLedgerStore({ getPool: () => pool });
+    await store.hydrate();
+    store.create({ id: "r" });
+    await tick(5);
+    store.finalize("r", { actual_usd: 1 });
+    await store.flush();
+    await tick(80);
+    assert.deepEqual(pool.saved, ["created", "finalized"]);
+  });
+
+  it("Postgres ledger: loading history late does not undo live rows", async () => {
+    const at = new Date().toISOString();
+    const pool = slowPool({ rows: [{ id: "r", status: "created", created_at: at, updated_at: at }] });
+    const store = createPostgresLedgerStore({ getPool: () => pool });
+    store.create({ id: "r" });
+    store.finalize("r", { actual_usd: 1 });
+    await store.hydrate();
+    assert.equal(store.get("r").actual_usd, 1);
+  });
+
+  it("a recovered charge is saved to the durable ledger", async () => {
+    let flushes = 0;
+    let writes = 0;
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [60_000],
+      patch: async (state, m) => { if (++writes === 1) throw conflict(); state.claims = m(state.claims); },
+    });
+    s.gw.ledger.flush = async () => { flushes++; };
+    await s.gw.handleChatCompletions(body(), AUTH);
+    const before = flushes;
+    await s.billing.drain();
+    assert.equal(flushes, before + 1);
+  });
+});

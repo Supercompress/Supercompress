@@ -141,7 +141,7 @@ async function dispatch(req, res, routeResolver = resolveRoute) {
 
     if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
       req.body = {};
-    } else if (route.bearerFirst && !/^Bearer\s+sc_/i.test(String(req.headers.authorization || ""))) {
+    } else if (route.bearerFirst && !/^(Bearer\s+)?sc_/i.test(String(req.headers.authorization || ""))) {
       // Large-body routes: do not buffer megabytes for a caller with no API key. The handler
       // answers 401 without the body.
       req.body = {};
@@ -173,7 +173,8 @@ async function dispatch(req, res, routeResolver = resolveRoute) {
 }
 
 function createServer(routeResolver = resolveRoute) {
-  return http.createServer((req, res) => {
+  const inFlight = new Set();
+  const server = http.createServer((req, res) => {
     // Fast liveness path — never waits on compress/auth/neural work.
     const pathOnly = String(req.url || "/").split("?")[0];
     if (
@@ -192,8 +193,14 @@ function createServer(routeResolver = resolveRoute) {
       );
       return;
     }
-    dispatch(req, res, routeResolver);
+    const work = dispatch(req, res, routeResolver).finally(() => inFlight.delete(work));
+    inFlight.add(work);
   });
+  /** Resolves once every handler has returned; some still bill after the response has ended. */
+  server.settled = async () => {
+    while (inFlight.size) await Promise.allSettled(inFlight);
+  };
+  return server;
 }
 
 if (require.main === module) {
@@ -205,7 +212,9 @@ if (require.main === module) {
     console.log(`sc-api shutting down (${sig})`);
     server.close(async () => {
       if (process.env.SC_API_SURFACE === "gateway") {
-        // Charges waiting on a retry live in this process: finish them before it goes.
+        // A stream is charged after its response ends, and charges waiting on a retry live in
+        // this process: finish both before it goes.
+        await server.settled();
         await require("../../api/_lib/cp-billing").processCreditBilling().drain().catch(() => {});
       }
       process.exit(0);

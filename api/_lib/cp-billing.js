@@ -125,7 +125,8 @@ function createCreditBilling(deps = {}) {
   // long, and is dropped after four times as long (a late settle inside that window still charges).
   const holdTtlMs = Number(env.SC_CP_HOLD_TTL_MS) > 0 ? Number(env.SC_CP_HOLD_TTL_MS) : 30 * 60_000;
 
-  const tagOf = (id) => String(id).slice(-6);
+  // 48 random bits in 8 characters: two charges never share one, and many fit in the 1,000-byte claims.
+  const tagOf = (id) => Buffer.from(String(id).slice(-12), "hex").toString("base64url");
 
   function sweep() {
     const cutoff = now() - holdTtlMs * 4;
@@ -151,11 +152,16 @@ function createCreditBilling(deps = {}) {
       throw billingErr("billing_unavailable", "Earlier charges are still being confirmed", 503);
     }
     let claims;
-    // A settle can land while the claims are being read: its hold is gone but the balance read
-    // is the old one, so count what was charged meanwhile as still pending.
-    const settledBefore = settledUsd.get(uid) || 0;
+    // A settle can land while the claims are being read, and the balance read may be from
+    // before or after it. Read again; if settles keep landing, count what was charged
+    // meanwhile as still pending, which can only refuse too early, never overspend.
+    let settledBefore;
     try {
-      claims = await getClaims(uid);
+      for (let i = 0; i < 3; i++) {
+        settledBefore = settledUsd.get(uid) || 0;
+        claims = await getClaims(uid);
+        if ((settledUsd.get(uid) || 0) === settledBefore) break;
+      }
     } catch (err) {
       throw billingErr("billing_unavailable", "Billing unavailable", 503);
     }
@@ -236,7 +242,12 @@ function createCreditBilling(deps = {}) {
     const retry = async () => {
       try {
         const usd = await charge(id, h, want);
-        meta?.on_recovered?.(usd);
+        // The money moved: a ledger that cannot be written must not look like a failed charge.
+        try {
+          await meta?.on_recovered?.(usd);
+        } catch (err) {
+          console.error("[cp] recovered charge not recorded", meta?.request_id || id, `usd=${usd}`, err?.message);
+        }
         console.log("[cp] settle recovered", meta?.request_id || id, `usd=${usd}`);
       } catch (err) {
         if (err?.code === "claims_patch_conflict") return retryLater(id, h, want, meta, attempt + 1);
