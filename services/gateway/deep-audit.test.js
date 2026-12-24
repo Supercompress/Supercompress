@@ -240,6 +240,22 @@ describe("billing", () => {
     assert.equal(s.state.claims.sc_credit_balance_usd, before);
   });
 
+  it("an account with too many unconfirmed charges gets 503 until they settle", async () => {
+    let failing = true;
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [60_000],
+      patch: async (state, m) => {
+        if (failing) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
+        state.claims = m(state.claims);
+      },
+    });
+    for (let i = 0; i < 5; i++) assert.ok((await s.gw.handleChatCompletions(body(), AUTH)).openai);
+    assert.equal((await s.gw.handleChatCompletions(body(), AUTH)).error.status, 503);
+    failing = false;
+    await s.billing.drain();
+    assert.ok((await s.gw.handleChatCompletions(body(), AUTH)).openai);
+  });
+
   it("shutdown waits for a retry that is already writing", async () => {
     let writes = 0;
     const s = setup(async () => ok(), {

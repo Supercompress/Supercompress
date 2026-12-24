@@ -28,6 +28,8 @@ const crypto = require("crypto");
 
 const DEFAULT_DAILY_CAP_USD = 25;
 const DEFAULT_FEE_PCT = 10;
+/** Unconfirmed charges an account may have before new calls wait: their tags share the claims' 1,000 bytes. */
+const MAX_UNCONFIRMED = 5;
 const MIN_HOLD_USD = 0.000001;
 const BILLING_URL = "https://www.supercompress.dev/dashboard#billing";
 
@@ -142,6 +144,11 @@ function createCreditBilling(deps = {}) {
     sweep();
     if (!claimsLedger()) {
       throw billingErr("billing_unavailable", "Gateway billing needs the claims ledger", 503);
+    }
+    let unconfirmed = 0;
+    for (const id of waiting.keys()) if (holds.get(id)?.uid === uid) unconfirmed++;
+    if (unconfirmed >= MAX_UNCONFIRMED) {
+      throw billingErr("billing_unavailable", "Earlier charges are still being confirmed", 503);
     }
     let claims;
     // A settle can land while the claims are being read: its hold is gone but the balance read
