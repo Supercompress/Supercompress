@@ -13,7 +13,7 @@ function load(rel) {
   return require(path.join(ROOT, rel));
 }
 
-/** @typedef {{ handler: Function, query?: Record<string, string>, rawBody?: boolean, maxBodyBytes?: number }} Route */
+/** @typedef {{ handler: Function, query?: Record<string, string>, rawBody?: boolean, maxBodyBytes?: number, bearerFirst?: boolean }} Route */
 
 /**
  * Exact / prefix routes after rewrite normalization.
@@ -54,9 +54,9 @@ function buildMatchers() {
     ["/v1/compress", { handler: compress }],
 
     // Chat bodies carry whole agent contexts and images: allow up to 16 MB.
-    ["/api/v1/chat-completions", { handler: chatCompletions, maxBodyBytes: 16 * 1024 * 1024 }],
-    ["/v1/chat/completions", { handler: chatCompletions, maxBodyBytes: 16 * 1024 * 1024 }],
-    ["/api/v1/chat/completions", { handler: chatCompletions, maxBodyBytes: 16 * 1024 * 1024 }],
+    ["/api/v1/chat-completions", { handler: chatCompletions, maxBodyBytes: 16 * 1024 * 1024, bearerFirst: true }],
+    ["/v1/chat/completions", { handler: chatCompletions, maxBodyBytes: 16 * 1024 * 1024, bearerFirst: true }],
+    ["/api/v1/chat/completions", { handler: chatCompletions, maxBodyBytes: 16 * 1024 * 1024, bearerFirst: true }],
     ["/v1/models", { handler: models }],
     ["/api/v1/models", { handler: models }],
 
@@ -203,7 +203,7 @@ function resolveAnyRoute(pathname, searchParams = new URLSearchParams()) {
   for (const [k, v] of searchParams.entries()) query[k] = v;
   if (hit.query) Object.assign(query, hit.query);
 
-  return { handler: hit.handler, query, rawBody: !!hit.rawBody, maxBodyBytes: hit.maxBodyBytes };
+  return { handler: hit.handler, query, rawBody: !!hit.rawBody, maxBodyBytes: hit.maxBodyBytes, bearerFirst: hit.bearerFirst };
 }
 
 module.exports = { resolveRoute, ROOT };

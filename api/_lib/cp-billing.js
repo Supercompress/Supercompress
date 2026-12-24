@@ -28,6 +28,8 @@ const crypto = require("crypto");
 
 const DEFAULT_DAILY_CAP_USD = 25;
 const DEFAULT_FEE_PCT = 10;
+/** Unconfirmed charges an account may have before new calls wait: their tags share the claims' 1,000 bytes. */
+const MAX_UNCONFIRMED = 5;
 const MIN_HOLD_USD = 0.000001;
 const BILLING_URL = "https://www.supercompress.dev/dashboard#billing";
 
@@ -47,10 +49,9 @@ function billingErr(code, message, status) {
 }
 
 function dailyCapUsd(claims, env = process.env) {
-  const own = Number(claims?.sc_cp_daily_cap_usd);
-  if (Number.isFinite(own) && own >= 0) return own;
-  const envCap = Number(env.SC_CP_DAILY_CAP_USD);
-  return Number.isFinite(envCap) && envCap >= 0 ? envCap : DEFAULT_DAILY_CAP_USD;
+  // Unset (null or "") is not zero: Number() would turn it into a cap of $0.
+  const cap = (raw) => (raw == null || raw === "" || !(Number(raw) >= 0) ? null : Number(raw));
+  return cap(claims?.sc_cp_daily_cap_usd) ?? cap(env.SC_CP_DAILY_CAP_USD) ?? DEFAULT_DAILY_CAP_USD;
 }
 
 /** Gateway fee as a fraction (0.10 = 10%). SC_CP_FEE_PCT=0 turns it off; capped at 100%. */
@@ -103,6 +104,12 @@ function createCreditBilling(deps = {}) {
     deps.claimsLedger || (() => require("./firebase-off").skipFirestore());
 
   const holds = new Map();
+  /** Charges landed per account, to spot one that lands while claims are being read. */
+  const settledUsd = new Map();
+  /** Settles waiting to be retried: hold id → run now. */
+  const waiting = new Map();
+  /** Retries that have started and not finished. */
+  const running = new Set();
   const feeRate = gatewayFeeRate(env);
   const feeMode = gatewayFeeMode(env);
   const withFee = (listUsd) => roundUsd((Number(listUsd) || 0) * (1 + feeRate));
@@ -112,10 +119,13 @@ function createCreditBilling(deps = {}) {
     if (feeMode === "savings_cap") fee = Math.min(fee, Math.max(0, Number(savedUsd) || 0));
     return roundUsd(list + fee);
   }
+  const retryDelaysMs = deps.retryDelaysMs || [5_000, 30_000, 120_000];
   const now = deps.now || Date.now;
   // A hold a crashed or abandoned request never settled stops reserving balance after this
   // long, and is dropped after four times as long (a late settle inside that window still charges).
   const holdTtlMs = Number(env.SC_CP_HOLD_TTL_MS) > 0 ? Number(env.SC_CP_HOLD_TTL_MS) : 30 * 60_000;
+
+  const tagOf = (id) => String(id).slice(-6);
 
   function sweep() {
     const cutoff = now() - holdTtlMs * 4;
@@ -135,7 +145,15 @@ function createCreditBilling(deps = {}) {
     if (!claimsLedger()) {
       throw billingErr("billing_unavailable", "Gateway billing needs the claims ledger", 503);
     }
+    let unconfirmed = 0;
+    for (const id of waiting.keys()) if (holds.get(id)?.uid === uid) unconfirmed++;
+    if (unconfirmed >= MAX_UNCONFIRMED) {
+      throw billingErr("billing_unavailable", "Earlier charges are still being confirmed", 503);
+    }
     let claims;
+    // A settle can land while the claims are being read: its hold is gone but the balance read
+    // is the old one, so count what was charged meanwhile as still pending.
+    const settledBefore = settledUsd.get(uid) || 0;
     try {
       claims = await getClaims(uid);
     } catch (err) {
@@ -153,7 +171,7 @@ function createCreditBilling(deps = {}) {
         );
       }
     }
-    const pending = outstanding(uid);
+    const pending = outstanding(uid) + (settledUsd.get(uid) || 0) - settledBefore;
     const available = roundUsd(gatewaySpendableUsd(claims) - pending);
     if (available <= MIN_HOLD_USD) {
       const bonusOnly = (Number(claims.sc_credit_balance_usd) || 0) - pending > MIN_HOLD_USD;
@@ -183,29 +201,98 @@ function createCreditBilling(deps = {}) {
 
   async function settle(id, actualUsd, meta = {}) {
     const h = holds.get(id);
-    if (!h) return { charged_usd: 0, already: true };
-    holds.delete(id);
+    if (!h || h.settling) return { charged_usd: 0, already: true };
     const want = chargeFor(actualUsd, meta?.saved_list_usd);
-    if (!(want > 0)) return { charged_usd: 0 };
+    if (!(want > 0)) {
+      holds.delete(id);
+      return { charged_usd: 0 };
+    }
+    // The hold stays until the charge lands, so the same dollars cannot be held again meanwhile.
+    h.settling = true;
+    try {
+      return { charged_usd: await charge(id, h, want) };
+    } catch (err) {
+      // A conflict or throttle passes: keep the hold and try again later. charge() is safe to
+      // repeat, so a write that landed before the conflict was reported is not charged twice.
+      if (err?.code === "claims_patch_conflict") retryLater(id, h, want, meta);
+      else holds.delete(id);
+      throw err;
+    }
+  }
+
+  function retryLater(id, h, want, meta, attempt = 0) {
+    if (attempt >= retryDelaysMs.length) {
+      holds.delete(id);
+      console.error("[cp] settle abandoned", meta?.request_id || id, `usd=${want}`);
+      return;
+    }
+    const run = () => {
+      clearTimeout(timer);
+      waiting.delete(id);
+      const p = retry().finally(() => running.delete(p));
+      running.add(p);
+      return p;
+    };
+    const retry = async () => {
+      try {
+        const usd = await charge(id, h, want);
+        meta?.on_recovered?.(usd);
+        console.log("[cp] settle recovered", meta?.request_id || id, `usd=${usd}`);
+      } catch (err) {
+        if (err?.code === "claims_patch_conflict") return retryLater(id, h, want, meta, attempt + 1);
+        holds.delete(id);
+        console.error("[cp] settle abandoned", meta?.request_id || id, `usd=${want}`, err?.code || err?.message);
+      }
+    };
+    const timer = setTimeout(run, retryDelaysMs[attempt]);
+    if (typeof timer.unref === "function") timer.unref();
+    waiting.set(id, run);
+  }
+
+  /** Run every waiting retry now; called on shutdown so a deploy does not drop charges. */
+  async function drain() {
+    for (let i = 0; i <= retryDelaysMs.length && (waiting.size || running.size); i++) {
+      for (const run of [...waiting.values()]) run();
+      await Promise.all(running);
+    }
+  }
+
+  /**
+   * Debit the balance and add to today's spend; returns what was actually charged. Safe to
+   * repeat: the charge's tag is written with the day's spend (sc_cp_day.t), and a charge whose
+   * tag is already there is not applied again. A tag is kept until its hold is gone, which is
+   * when the charge is confirmed or given up, so later charges cannot push it out.
+   */
+  async function charge(id, h, want) {
+    const tag = tagOf(id);
     let charged = 0;
     const today = dayKey();
     await patchClaims(h.uid, (live) => {
+      const tags = Array.isArray(live.sc_cp_day?.t) ? live.sc_cp_day.t : [];
+      if (tags.includes(tag)) {
+        charged = h.charged_usd;
+        return live;
+      }
       const balance = Number(live.sc_credit_balance_usd) || 0;
-      charged = roundUsd(Math.min(want, Math.max(0, balance)));
+      const open = new Set([...holds.keys()].map(tagOf));
+      h.charged_usd = charged = roundUsd(Math.min(want, Math.max(0, balance)));
       return {
         ...live,
         sc_credit_balance_usd: roundUsd(balance - charged),
-        sc_cp_day: { d: today, u: roundUsd(daySpendUsd(live, today) + charged) },
+        sc_cp_day: { d: today, u: roundUsd(daySpendUsd(live, today) + charged), t: [...tags.filter((t) => open.has(t)), tag] },
       };
     });
-    return { charged_usd: charged };
+    holds.delete(id);
+    settledUsd.set(h.uid, (settledUsd.get(h.uid) || 0) + charged);
+    return charged;
   }
 
   async function release(id) {
-    holds.delete(id);
+    // A hold being settled is owed money: only the settle may drop it.
+    if (!holds.get(id)?.settling) holds.delete(id);
   }
 
-  return { hold, settle, release, outstanding, _holds: holds };
+  return { hold, settle, release, drain, outstanding, _holds: holds };
 }
 
 let _billing = null;

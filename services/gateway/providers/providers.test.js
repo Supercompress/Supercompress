@@ -208,6 +208,7 @@ describe("anthropic adapter", () => {
               type: "message_delta",
               usage: { output_tokens: 3 },
             }),
+            JSON.stringify({ type: "message_stop" }),
           ]),
       ]),
     });

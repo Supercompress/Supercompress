@@ -137,6 +137,11 @@ function heuristicCompress(context, ask) {
 const DEFAULT_MIN_CHARS = 2000;
 /** At most this many blocks per request, largest first (each is one compress call). */
 const DEFAULT_MAX_BLOCKS = 4;
+/**
+ * The local engine runs on the event loop that serves every stream on this machine, and its
+ * time grows with input size. Past this many characters per request, blocks go through as is.
+ */
+const MAX_COMPRESS_CHARS = 400_000;
 
 function messageText(m) {
   return typeof m?.content === "string" ? m.content : null;
@@ -184,7 +189,15 @@ function eligibleBlocks(messages, opts = {}) {
       }
     });
   });
-  return out.sort((a, b) => b.length - a.length).slice(0, maxBlocks);
+  let budget = MAX_COMPRESS_CHARS;
+  return out
+    .sort((a, b) => b.length - a.length)
+    .filter((b) => {
+      if (b.length > budget) return false;
+      budget -= b.length;
+      return true;
+    })
+    .slice(0, maxBlocks);
 }
 
 /**

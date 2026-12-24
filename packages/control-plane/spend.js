@@ -24,8 +24,9 @@ function sumDaySpendUsd(records = [], filter = {}) {
     const ts = Date.parse(r.created_at || r.updated_at || 0);
     if (!Number.isFinite(ts) || ts < start) continue;
     if (r.actual_usd != null) sum += Number(r.actual_usd) || 0;
-    else if (r.status !== "finalized" && r.reserved_usd != null) {
-      // In-flight holds count against the day so concurrent bursts cannot overshoot.
+    else if ((r.status !== "finalized" || r.meta?.charge_pending) && r.reserved_usd != null) {
+      // In-flight holds, and charges still being retried, count against the day so concurrent
+      // bursts cannot overshoot.
       sum += Number(r.reserved_usd) || 0;
     }
   }

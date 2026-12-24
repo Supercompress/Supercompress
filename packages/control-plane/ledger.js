@@ -58,6 +58,13 @@ function createLedgerStore(options = {}) {
     return id ? get(id) : null;
   }
 
+  /** Forget which record holds a key, so a retry after a failure starts a new record. */
+  function releaseIdempotency(key) {
+    const rec = records.get(byIdempotency.get(String(key)));
+    if (rec) rec.idempotency_key = undefined;
+    byIdempotency.delete(String(key));
+  }
+
   function create(input = {}) {
     const idem = input.idempotency_key ? String(input.idempotency_key) : null;
     if (idem && byIdempotency.has(idem)) {
@@ -176,6 +183,7 @@ function createLedgerStore(options = {}) {
     finalize,
     get,
     getByIdempotency,
+    releaseIdempotency,
     list,
     clear,
     LIFECYCLE,

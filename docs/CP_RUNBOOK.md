@@ -27,6 +27,13 @@ Model spend comes out of the account's prepaid SuperCompress credit balance, the
 Holds and the idempotency replay cache are in-process: run **one machine**. Scaling out needs
 a shared hold store first.
 
+## Idempotency keys
+
+One key means one request body. While the first request runs, a retry gets 409
+`idempotency_key_in_progress`. After it succeeds, a retry replays the saved answer (streamed or
+not) for 24 hours, free; a different body under the same key gets 422 `idempotency_key_reused`.
+If the first attempt failed, or its answer is no longer kept, the retry runs as a new request.
+
 ## How `model: "auto"` routes
 
 A request naming a catalog model gets that model. `model: "auto"` asks the gateway to pick:
@@ -112,8 +119,10 @@ Secrets (`flyctl secrets import -a supercompress-gateway`; names only, never pas
 Every request logs one JSON line, `{"evt":"cp_chat", request_id, org, key_id, model_requested,
 model_routed, provider, status, usd, tokens_saved, ms, err}`; no prompts, completions or keys.
 `flyctl logs -a supercompress-gateway | grep cp_chat`. Settle failures log
-`[cp] settle failed <request_id>`: the response was served but the charge did not land;
-reconcile by hand from the log line's `usd`.
+`[cp] settle failed <request_id>`: the response was served but the charge did not land. A
+conflicting balance write is retried in the background (5s, 30s, 2min) with the hold kept, and logs
+`[cp] settle recovered`. Reconcile by hand only for `[cp] settle abandoned`, or a `settle failed`
+whose code is not `claims_patch_conflict`; use the log line's `usd` / `list_usd`.
 
 ## Rollback
 

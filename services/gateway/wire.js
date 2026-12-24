@@ -107,6 +107,22 @@ function createReplayCache({ max = 1000, ttlMs = 86_400_000 } = {}) {
   };
 }
 
+/** JSON with object keys sorted, so field order does not change the text. */
+function stableJson(value) {
+  return JSON.stringify(value, (_k, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]))
+      : v
+  );
+}
+
+/** Identity of a request body, ignoring the key itself: one key must mean one request. */
+function requestFingerprint(normalized) {
+  const { idempotency_key: _key, metadata, ...rest } = normalized?.raw || {};
+  const { idempotency_key: _metaKey, ...meta } = metadata || {};
+  return crypto.createHash("sha256").update(stableJson([rest, meta])).digest("hex");
+}
+
 function ephemeralRequestId() {
   return `req_${crypto.randomBytes(8).toString("hex")}`;
 }
@@ -268,6 +284,30 @@ function createWiredGateway(options = {}) {
     };
   }
 
+  function idempotencyInProgress(ctx) {
+    ctx.aborted = true;
+    ctx.error = {
+      class: "conflict",
+      message: "idempotency_key_in_progress",
+      status: 409,
+      code: "idempotency_key_in_progress",
+    };
+    return ctx;
+  }
+
+  /** Down models are an outage (503, retry), not a request the catalog cannot serve (422). */
+  function outageError(decision) {
+    // Some model would have served this if it were up; others may be ruled out for good reasons.
+    const down = (e) => !e.fit && e.reasons.length === 1 && e.reasons[0] === "health_down";
+    if (!(decision?.eligibility || []).some(down)) return null;
+    return {
+      class: "error",
+      status: 503,
+      code: "upstream_unavailable",
+      message: "The model provider is failing right now. Retry shortly.",
+    };
+  }
+
   async function releaseHold(ctx) {
     const r = ctx.reservation;
     if (!r?.id || r.state === "released" || r.state === "settled") return;
@@ -298,6 +338,11 @@ function createWiredGateway(options = {}) {
       const res = await billing.settle(r.id, actualUsd, {
         request_id: ctx.request_id,
         saved_list_usd: savedListUsd(ctx),
+        // A charge that lands on a later retry still belongs on this request's ledger row.
+        on_recovered: (usd) => {
+          ctx.actual_usd = usd;
+          if (enableLedger && ledger.get(ctx.request_id)) ledger.finalize(ctx.request_id, { actual_usd: usd });
+        },
       });
       r.state = "settled";
       return res?.charged_usd ?? actualUsd;
@@ -359,6 +404,19 @@ function createWiredGateway(options = {}) {
         };
         return ctx;
       }
+      // The gateway returns one choice. Asking the provider for more would bill every choice
+      // and drop all but the first, so say no instead.
+      const n = ctx.normalized?.params?.n;
+      if (n != null && Number(n) !== 1) {
+        ctx.aborted = true;
+        ctx.error = {
+          class: "invalid_request",
+          message: "n must be 1: the gateway returns a single choice",
+          status: 400,
+          code: "unsupported_parameter",
+        };
+        return ctx;
+      }
       ctx.input_tokens_est = estimateInputTokens(ctx.normalized);
       // "auto": grade the task the person asked for (not the request size) before compression
       // touches anything, so the router can serve it from the cheapest tier that clears it.
@@ -414,7 +472,7 @@ function createWiredGateway(options = {}) {
       // RPM/TPM sliding window — reject with 429 before other admission reasons.
       // Bucket on org + key only; agent_id is client-chosen and would let a key dodge its limit.
       const rlKey = rateLimitKey({ org_id: ctx.auth?.org_id, key_id: ctx.auth?.key_id });
-      const promptTokEst = Math.ceil(String(ctx.context || "").length / 4) || 0;
+      const promptTokEst = ctx.input_tokens_est || 0;
       if (enforceRateLimit && (policy.rpm != null || policy.tpm != null)) {
         const rlCheck = rateLimits.check(rlKey, policy);
         ctx.rpm_used = rlCheck.rpm_used;
@@ -494,9 +552,24 @@ function createWiredGateway(options = {}) {
       ) {
         const prev = ledger.getByIdempotency(idemEarly);
         const cached = replayCache.get(idemEarly);
+        ctx.request_fingerprint = requestFingerprint(ctx.normalized);
+        if (prev && prev.status !== "finalized") return idempotencyInProgress(ctx);
+        if (prev && cached && !prev.error_class && cached.fingerprint !== ctx.request_fingerprint) {
+          ctx.aborted = true;
+          ctx.error = {
+            class: "invalid_request",
+            message: "idempotency_key was already used with a different request body",
+            status: 422,
+            code: "idempotency_key_reused",
+          };
+          return ctx;
+        }
+        // The earlier attempt failed, or its response is no longer kept: run it again under
+        // the same key. A stored failure would make every retry of a 429/5xx/402 fail too.
+        if (prev && (prev.error_class || !cached)) ledger.releaseIdempotency?.(idemEarly);
         if (prev?.status === "finalized" && cached && !prev.error_class) {
           ctx.request_id = prev.id;
-          ctx.openai = cached;
+          ctx.openai = cached.openai;
           ctx.compression = prev.compression || undefined;
           ctx.economics = prev.meta?.economics;
           ctx.model_routed = prev.model_routed;
@@ -546,7 +619,9 @@ function createWiredGateway(options = {}) {
         ctx.error = { class: "rejected", message: err.code || "money_store_unavailable" };
         return ctx;
       }
-      const idem = idemEarly || `auto_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+      // One reservation per attempt: the ledger already stops duplicates, and a retry that
+      // reused the client's key would get the first attempt's released reservation back.
+      const idem = `${idemEarly || "auto"}_${crypto.randomBytes(8).toString("hex")}`;
       try {
         const rsv = await money.reserve(walletFor(ctx), amount, idem, seedBalance);
         ctx.reservation = rsv;
@@ -574,7 +649,8 @@ function createWiredGateway(options = {}) {
           key_id: ctx.auth?.key_id,
           agent_id: ctx.auth?.agent_id,
           project_id: ctx.normalized?.metadata?.project_id,
-          idempotency_key: scopedIdempotencyKey(ctx),
+          // No idempotency key: a rejection must not claim the key, and create() would hand
+          // back (and this would finalize) the original request still running under it.
           model_requested: ctx.normalized?.model,
         });
         ctx.request_id = rec.id;
@@ -597,46 +673,15 @@ function createWiredGateway(options = {}) {
         reservation_id: ctx.reservation?.id,
         reserved_usd: ctx.reservation?.amount_usd,
       });
+      if (rec.status !== "created") {
+        // Lost a race: another request took this key while we waited on the hold. Its row is
+        // not ours, so record this one separately and let the client retry for the replay.
+        await releaseHold(ctx);
+        idempotencyInProgress(ctx);
+        return stages.ledger(ctx);
+      }
       ctx.request_id = rec.id;
-      // Idempotent replay — LiteLLM caches by key; we replay finalized OpenAI shape.
-      const cachedReplay = idem ? replayCache.get(idem) : null;
-      if (rec.status === "finalized" && cachedReplay && !rec.error_class) {
-        ctx.openai = cachedReplay;
-        ctx.compression = rec.compression || ctx.compression;
-        ctx.economics = rec.meta?.economics || ctx.economics;
-        ctx.model_routed = rec.model_routed;
-        ctx.actual_usd = rec.actual_usd;
-        ctx.idempotent_replay = true;
-        ctx.aborted = false;
-        // Skip remaining stages via short-circuit flag consumed in compress+
-        ctx._skip_to_finalize = true;
-        await releaseHold(ctx);
-        return ctx;
-      }
-      if (rec.status !== "created" && rec.status !== "finalized") {
-        // Same key, still in flight: do not call the provider a second time.
-        ctx.aborted = true;
-        ctx.error = {
-          class: "conflict",
-          message: "idempotency_key_in_progress",
-          status: 409,
-          code: "idempotency_key_in_progress",
-        };
-        await releaseHold(ctx);
-        return ctx;
-      }
-      if (rec.status === "finalized" && rec.error_class) {
-        // Prior failure with same idempotency — surface same rejection
-        ctx.aborted = true;
-        ctx.error = {
-          class: rec.error_class,
-          message: rec.error_message || rec.error_class,
-        };
-        return ctx;
-      }
-      if (rec.status === "created") {
-        ledgerWrite("transition", rec.id, ctx.reservation ? "reserved" : "admitted");
-      }
+      ledgerWrite("transition", rec.id, ctx.reservation ? "reserved" : "admitted");
       return ctx;
     },
     async compress(ctx) {
@@ -786,10 +831,11 @@ function createWiredGateway(options = {}) {
         ctx.aborted = true;
         ctx.error =
           (budgetBlocked(decision) && shortBalanceError(ctx)) ||
+          outageError(decision) ||
           decision.error || { class: "rejected", message: "no_viable_model" };
         await releaseHold(ctx);
         finalizeRecord(ctx, {
-          error_class: "rejected",
+          error_class: ctx.error.class,
           error_message: ctx.error.message,
           compression: ctx.compression,
         });
@@ -1098,8 +1144,12 @@ function createWiredGateway(options = {}) {
         const entry = catalog.get?.(ctx.model_routed);
         if (entry && (usage.input_tokens || usage.output_tokens)) {
           actual = priceUsd(entry, usage.input_tokens || 0, usage.output_tokens || 0);
+        } else if (entry && outputChars(ctx) > 0) {
+          // The provider answered but reported no usage: price what was sent and received.
+          // The routed estimate assumes max_tokens of output, thousands of times too much.
+          actual = priceUsd(entry, ctx.input_tokens_sent_est || 0, Math.ceil(outputChars(ctx) / 4));
         } else {
-          // No usage reported: charge the routed estimate rather than guessing low.
+          // Nothing to measure: fall back to the routed estimate.
           actual = Number(ctx.route_decision?.estimated_usd) || Number(ctx.reservation?.amount_usd) || 0;
         }
       }
@@ -1110,6 +1160,7 @@ function createWiredGateway(options = {}) {
         // The provider already answered; record the miss for reconciliation, still respond.
         console.error("[cp] settle failed", ctx.request_id, `list_usd=${actual}`, err?.code || err?.message);
         ctx.billing_error = err?.code || err?.message || "settle_failed";
+        actual = undefined; // nothing is known to be charged; a later retry fills it in
       }
       const response = {
         id: `chatcmpl-${ctx.request_id || "x"}`,
@@ -1132,7 +1183,12 @@ function createWiredGateway(options = {}) {
       }
       ctx.actual_usd = actual;
       const idem = scopedIdempotencyKey(ctx);
-      if (idem) replayCache.set(idem, ctx.openai);
+      if (idem) {
+        replayCache.set(idem, {
+          openai: ctx.openai,
+          fingerprint: ctx.request_fingerprint || requestFingerprint(ctx.normalized),
+        });
+      }
       finalizeRecord(ctx, {
         actual_usd: actual,
         latency_ms: latency,
@@ -1141,6 +1197,7 @@ function createWiredGateway(options = {}) {
         compression: ctx.compression,
         meta: {
           economics: ctx.economics,
+          ...(ctx.billing_error ? { charge_pending: true } : {}),
         },
       });
       if (typeof ledger.flush === "function") {
@@ -1158,7 +1215,7 @@ function createWiredGateway(options = {}) {
 
   async function handleChatCompletions(body, auth = {}, extra = {}) {
     const normalized = fromChatCompletions(body, auth);
-    const ctx = await pipeline.run({
+    const initial = {
       auth,
       normalized,
       user_ask: extractAsk(normalized),
@@ -1170,8 +1227,25 @@ function createWiredGateway(options = {}) {
       edge_request_id: extra.request_id,
       started_at_ms: Date.now(),
       flags: flags(),
-    });
-    return ctx;
+    };
+    try {
+      return await pipeline.run(initial);
+    } catch (err) {
+      // An unexpected throw must not strand the customer's hold or leave the row (and its
+      // idempotency key) in flight forever.
+      const ctx = err?.pipeline_ctx;
+      if (ctx) {
+        await releaseHold(ctx);
+        ctx.aborted = true;
+        ctx.error = { class: "error", message: "gateway_error", status: 500, code: "gateway_error" };
+        try {
+          finalizeRecord(ctx, { error_class: "error", error_message: "gateway_error" });
+        } catch (_) {
+          /* the original error is the one worth reporting */
+        }
+      }
+      throw err;
+    }
   }
 
   async function finalizeDeferred(ctx) {
@@ -1193,6 +1267,14 @@ function createWiredGateway(options = {}) {
     replayCache,
     STAGE_ORDER,
   };
+}
+
+/** Characters of output the provider returned: streamed so far, or the whole answer. */
+function outputChars(ctx) {
+  if (ctx.stream_chars > 0) return ctx.stream_chars;
+  const out = ctx.provider_result?.output;
+  const text = typeof out === "string" ? out : out?.content || "";
+  return text.length + (out?.tool_calls?.length ? JSON.stringify(out.tool_calls).length : 0);
 }
 
 function extractAsk(normalized) {

@@ -33,6 +33,10 @@ kill_timeout = 180
   min_machines_running = 1
   processes = ["app"]
 
+  # Fly cuts a connection after 60s with no bytes; a compress call may take up to 150s.
+  [http_service.http_options]
+    idle_timeout = 180
+
   [http_service.concurrency]
     type = "requests"
     # Neural Keep is serial (inflight=1). Keep API concurrency tight so long

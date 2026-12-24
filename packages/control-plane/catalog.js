@@ -188,10 +188,10 @@ const STUB_MODEL = {
 // set, a tier-3 entry would win every hard "auto" task on price over Opus/Astra/Fable.
 // Promote a model to tier 3 only after it passes that eval.
 const PROVIDER_CATALOG = [
-  // Gemini 4 Argon is $2/$10 until Nov 30 2026 and $4/$20 from Dec 1; 3.8 Flash is $0.75/$3.75
-  // until Dec 31 2026 and $1.50/$7.50 from Jan 1 2027. Update these entries on those dates.
-  { id: "gemini-3.8-flash", provider: "google", max_context_tokens: 1_048_576, input_usd_per_mtok: 0.75, output_usd_per_mtok: 3.75, capabilities: ["chat", "tools", "vision"], weight: 2, latency_ms_p50: 600, tier: 1, tags: ["cheap", "fast", "long-context"] },
-  { id: "gemini-4-argon", provider: "google", max_context_tokens: 1_000_000, input_usd_per_mtok: 2, output_usd_per_mtok: 10, capabilities: ["chat", "tools", "vision"], weight: 2, latency_ms_p50: 1500, tier: 2, tags: ["flagship", "long-context"] },
+  // Gemini 4 Argon rose to $4/$20 on Dec 1 2026. 3.8 Flash is $0.75/$3.75 until Dec 31 2026 and
+  // $1.50/$7.50 from Jan 1 2027: listed at the January rate so it is never sold below cost.
+  { id: "gemini-3.8-flash", provider: "google", max_context_tokens: 1_048_576, input_usd_per_mtok: 1.5, output_usd_per_mtok: 7.5, capabilities: ["chat", "tools", "vision"], weight: 2, latency_ms_p50: 600, tier: 1, tags: ["cheap", "fast", "long-context"] },
+  { id: "gemini-4-argon", provider: "google", max_context_tokens: 1_000_000, input_usd_per_mtok: 4, output_usd_per_mtok: 20, capabilities: ["chat", "tools", "vision"], weight: 2, latency_ms_p50: 1500, tier: 2, tags: ["flagship", "long-context"] },
   { id: "mistral-small-latest", provider: "mistral", max_context_tokens: 256_000, input_usd_per_mtok: 0.15, output_usd_per_mtok: 0.6, capabilities: ["chat", "tools"], weight: 2, latency_ms_p50: 450, tier: 1, tags: ["cheap", "fast"] },
   { id: "mistral-large-latest", provider: "mistral", max_context_tokens: 256_000, input_usd_per_mtok: 1.36, output_usd_per_mtok: 4.18, capabilities: ["chat", "tools", "vision"], weight: 2, latency_ms_p50: 1000, tier: 2, tags: ["flagship"] },
   // xAI bills the whole request at the long rate once the prompt reaches 200K tokens.

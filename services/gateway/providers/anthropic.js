@@ -1,7 +1,7 @@
 "use strict";
 
 const { iterateSseData, providerError } = require("./sse");
-const { fetchUpstream, abortError, upstreamHttpError } = require("./upstream");
+const { fetchUpstream, abortError, upstreamHttpError, truncatedStreamError } = require("./upstream");
 
 const DEFAULT_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -35,7 +35,10 @@ function toAnthropicBlocks(content) {
   const blocks = [];
   for (const part of content) {
     if (!part) continue;
-    if (part.type === "text") blocks.push({ type: "text", text: String(part.text || "") });
+    if (part.type === "text") {
+      // Anthropic rejects empty text blocks; OpenAI accepts them.
+      if (part.text) blocks.push({ type: "text", text: String(part.text) });
+    }
     else if (part.type === "image_url") {
       const url = String(part.image_url?.url || part.image_url || "");
       const m = /^data:([^;]+);base64,(.*)$/s.exec(url);
@@ -97,7 +100,11 @@ function buildAnthropicBody(ctx, upstreamModel) {
         {
           type: "tool_result",
           tool_use_id: String(m.tool_call_id || ""),
-          content: textOf(m.content),
+          // Keep images in tool results (screenshots); text-only results stay a plain string.
+          content:
+            Array.isArray(m.content) && m.content.some((p) => p?.type === "image_url")
+              ? toAnthropicBlocks(m.content)
+              : textOf(m.content),
         },
       ]);
       continue;
@@ -256,6 +263,7 @@ function createAnthropicProvider(options = {}) {
       let rawUsage = {};
 
       async function* streamDeltas() {
+        let ended = false;
         try {
           for await (const data of iterateSseData(res)) {
             if (!data) continue;
@@ -303,10 +311,14 @@ function createAnthropicProvider(options = {}) {
             } else if (type === "message_delta") {
               if (json.usage) rawUsage = { ...rawUsage, ...json.usage };
               if (json.delta?.stop_reason) {
+                ended = true;
                 ctx.provider_result.finish_reason = mapStopReason(json.delta.stop_reason);
               }
+            } else if (type === "message_stop") {
+              ended = true;
             }
           }
+          if (!ended) throw truncatedStreamError("anthropic");
         } catch (err) {
           throw abortError(err, isTimedOut(), ctx.abort_signal);
         } finally {

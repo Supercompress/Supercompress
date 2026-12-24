@@ -73,25 +73,42 @@ function abortError(err, timedOut, clientSignal) {
  * Errors caused by SuperCompress's own provider account (bad key, no quota, billing) are
  * not the customer's fault and must not leak our account details: report them as a 502.
  */
-function upstreamHttpError(name, status, parsed) {
+function upstreamHttpError(name, status, body) {
+  const parsed = Array.isArray(body) ? body[0] : body; // Google wraps errors in an array
   const code = String(parsed?.error?.code || parsed?.error?.type || parsed?.type || "");
   const accountProblem =
     status === 401 ||
+    status === 402 || // our provider balance, not the customer's
     status === 403 ||
     code === "insufficient_quota" ||
     code === "billing_hard_limit_reached" ||
     code === "authentication_error" ||
-    code === "permission_error";
+    code === "permission_error" ||
+    /api key not (?:valid|found)|api_key_invalid|api key expired/i.test(String(parsed?.error?.message || ""));
   if (accountProblem) {
     const err = providerError(`upstream_provider_unavailable:${name}`, 502, undefined);
     err.code = "upstream_provider_unavailable";
     err.upstream_status = status;
     return err;
   }
-  const message = parsed?.error?.message || parsed?.message || `${name}_http_${status}`;
+  if (status === 429) {
+    // The shared provider account is throttled; its message names our org and limits.
+    const err = providerError(`upstream_rate_limited:${name}`, 429, undefined);
+    if (code) err.upstream_code = code;
+    return err;
+  }
+  const raw = parsed?.error?.message || parsed?.message || `${name}_http_${status}`;
+  const message = String(raw).replace(/\b(?:org|proj)[-_][A-Za-z0-9_-]{6,}/g, "[redacted]");
   const err = providerError(message, status, parsed);
   if (code) err.upstream_code = code;
   return err;
 }
 
-module.exports = { fetchUpstream, abortError, upstreamHttpError, upstreamTimeoutMs, DEFAULT_TIMEOUT_MS };
+/** The provider closed the stream without an end marker: the answer is cut off, not finished. */
+function truncatedStreamError(name) {
+  const err = providerError(`${name}_stream_truncated`, 502);
+  err.code = "upstream_stream_error";
+  return err;
+}
+
+module.exports = { truncatedStreamError, fetchUpstream, abortError, upstreamHttpError, upstreamTimeoutMs, DEFAULT_TIMEOUT_MS };
