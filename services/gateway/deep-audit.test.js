@@ -155,7 +155,7 @@ describe("released keys in the other ledgers", () => {
       }
       return { rows: [] };
     } };
-    const store = createPostgresLedgerStore({ pool });
+    const store = createPostgresLedgerStore({ getPool: () => pool });
     store.create({ id: "first", idempotency_key: "a" });
     await store.flush();
     store.releaseIdempotency("a");
@@ -202,6 +202,51 @@ describe("billing", () => {
     await tick(60);
     assert.equal(s.held(), 0);
     assert.ok(s.state.claims.sc_credit_balance_usd < 5);
+    const row = s.gw.ledger.list({})[0];
+    assert.ok(Math.abs(5 - row.actual_usd - s.state.claims.sc_credit_balance_usd) < 1e-9, "row matches the debit");
+  });
+
+  it("a debit that landed before the conflict was reported is not charged again", async () => {
+    let writes = 0;
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [10],
+      patch: async (state, m) => {
+        state.claims = m(state.claims);
+        if (++writes === 1) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
+      },
+    });
+    await s.gw.handleChatCompletions(body(), AUTH);
+    const after = s.state.claims.sc_credit_balance_usd;
+    await tick(40);
+    assert.equal(writes, 2);
+    assert.equal(s.state.claims.sc_credit_balance_usd, after);
+    assert.equal(s.gw.ledger.list({})[0].actual_usd, Math.round((5 - after) * 1e6) / 1e6);
+  });
+
+  it("shutdown finishes waiting charges instead of dropping them", async () => {
+    let writes = 0;
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [60_000],
+      patch: async (state, m) => {
+        if (++writes === 1) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
+        state.claims = m(state.claims);
+      },
+    });
+    await s.gw.handleChatCompletions(body(), AUTH);
+    await s.billing.drain();
+    assert.ok(s.state.claims.sc_credit_balance_usd < 5);
+    assert.equal(s.held(), 0);
+  });
+
+  it("a hold released while the balance is read does not cause a false 402", async () => {
+    let onRead = () => {};
+    const billing = createCreditBilling({
+      env: {}, claimsLedger: () => true,
+      getClaims: async () => { await onRead(); return { sc_credit_balance_usd: 5, sc_pro: "active" }; },
+    });
+    const first = await billing.hold("o", 100);
+    onRead = () => billing.release(first.id);
+    assert.ok((await billing.hold("o", 1)).id);
   });
 
   it("a write that may have landed is never retried", async () => {

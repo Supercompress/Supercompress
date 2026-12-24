@@ -338,6 +338,11 @@ function createWiredGateway(options = {}) {
       const res = await billing.settle(r.id, actualUsd, {
         request_id: ctx.request_id,
         saved_list_usd: savedListUsd(ctx),
+        // A charge that lands on a later retry still belongs on this request's ledger row.
+        on_recovered: (usd) => {
+          ctx.actual_usd = usd;
+          if (enableLedger && ledger.get(ctx.request_id)) ledger.finalize(ctx.request_id, { actual_usd: usd });
+        },
       });
       r.state = "settled";
       return res?.charged_usd ?? actualUsd;
@@ -1155,6 +1160,7 @@ function createWiredGateway(options = {}) {
         // The provider already answered; record the miss for reconciliation, still respond.
         console.error("[cp] settle failed", ctx.request_id, `list_usd=${actual}`, err?.code || err?.message);
         ctx.billing_error = err?.code || err?.message || "settle_failed";
+        actual = undefined; // nothing is known to be charged; a later retry fills it in
       }
       const response = {
         id: `chatcmpl-${ctx.request_id || "x"}`,

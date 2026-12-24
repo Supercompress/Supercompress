@@ -203,7 +203,13 @@ if (require.main === module) {
   });
   function shutdown(sig) {
     console.log(`sc-api shutting down (${sig})`);
-    server.close(() => process.exit(0));
+    server.close(async () => {
+      if (process.env.SC_API_SURFACE === "gateway") {
+        // Charges waiting on a retry live in this process: finish them before it goes.
+        await require("../../api/_lib/cp-billing").processCreditBilling().drain().catch(() => {});
+      }
+      process.exit(0);
+    });
     // Stay under the Fly kill_timeout so in-flight streams finish and settle billing:
     // 180s on supercompress-api, 300s on the gateway (fly.gateway.toml sets the grace).
     const grace = Number(process.env.SC_SHUTDOWN_GRACE_MS) > 0 ? Number(process.env.SC_SHUTDOWN_GRACE_MS) : 170_000;
