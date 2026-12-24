@@ -1197,6 +1197,7 @@ function createWiredGateway(options = {}) {
         compression: ctx.compression,
         meta: {
           economics: ctx.economics,
+          ...(ctx.billing_error ? { charge_pending: true } : {}),
         },
       });
       if (typeof ledger.flush === "function") {

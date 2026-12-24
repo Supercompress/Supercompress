@@ -106,6 +106,8 @@ function createCreditBilling(deps = {}) {
   const settledUsd = new Map();
   /** Settles waiting to be retried: hold id → run now. */
   const waiting = new Map();
+  /** Retries that have started and not finished. */
+  const running = new Set();
   const feeRate = gatewayFeeRate(env);
   const feeMode = gatewayFeeMode(env);
   const withFee = (listUsd) => roundUsd((Number(listUsd) || 0) * (1 + feeRate));
@@ -120,6 +122,8 @@ function createCreditBilling(deps = {}) {
   // A hold a crashed or abandoned request never settled stops reserving balance after this
   // long, and is dropped after four times as long (a late settle inside that window still charges).
   const holdTtlMs = Number(env.SC_CP_HOLD_TTL_MS) > 0 ? Number(env.SC_CP_HOLD_TTL_MS) : 30 * 60_000;
+
+  const tagOf = (id) => String(id).slice(-6);
 
   function sweep() {
     const cutoff = now() - holdTtlMs * 4;
@@ -215,9 +219,14 @@ function createCreditBilling(deps = {}) {
       console.error("[cp] settle abandoned", meta?.request_id || id, `usd=${want}`);
       return;
     }
-    const run = async () => {
+    const run = () => {
       clearTimeout(timer);
       waiting.delete(id);
+      const p = retry().finally(() => running.delete(p));
+      running.add(p);
+      return p;
+    };
+    const retry = async () => {
       try {
         const usd = await charge(id, h, want);
         meta?.on_recovered?.(usd);
@@ -235,18 +244,20 @@ function createCreditBilling(deps = {}) {
 
   /** Run every waiting retry now; called on shutdown so a deploy does not drop charges. */
   async function drain() {
-    for (let i = 0; i < retryDelaysMs.length && waiting.size; i++) {
-      await Promise.all([...waiting.values()].map((run) => run()));
+    for (let i = 0; i <= retryDelaysMs.length && (waiting.size || running.size); i++) {
+      for (const run of [...waiting.values()]) run();
+      await Promise.all(running);
     }
   }
 
   /**
    * Debit the balance and add to today's spend; returns what was actually charged. Safe to
-   * repeat: the last few charge tags live next to the day's spend (sc_cp_day.t), and a charge
-   * whose tag is already there is not applied again.
+   * repeat: the charge's tag is written with the day's spend (sc_cp_day.t), and a charge whose
+   * tag is already there is not applied again. A tag is kept until its hold is gone, which is
+   * when the charge is confirmed or given up, so later charges cannot push it out.
    */
   async function charge(id, h, want) {
-    const tag = String(id).slice(-6);
+    const tag = tagOf(id);
     let charged = 0;
     const today = dayKey();
     await patchClaims(h.uid, (live) => {
@@ -256,11 +267,12 @@ function createCreditBilling(deps = {}) {
         return live;
       }
       const balance = Number(live.sc_credit_balance_usd) || 0;
+      const open = new Set([...holds.keys()].map(tagOf));
       h.charged_usd = charged = roundUsd(Math.min(want, Math.max(0, balance)));
       return {
         ...live,
         sc_credit_balance_usd: roundUsd(balance - charged),
-        sc_cp_day: { d: today, u: roundUsd(daySpendUsd(live, today) + charged), t: [...tags, tag].slice(-4) },
+        sc_cp_day: { d: today, u: roundUsd(daySpendUsd(live, today) + charged), t: [...tags.filter((t) => open.has(t)), tag] },
       };
     });
     holds.delete(id);

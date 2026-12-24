@@ -16,6 +16,7 @@ const { eligibleBlocks } = require("./compress");
 const { createCreditBilling, dailyCapUsd } = require("../../api/_lib/cp-billing");
 const { httpStatusFor } = require("../../packages/control-plane/request-obs");
 const { createServer } = require("../api/server");
+const { sumDaySpendUsd } = require("../../packages/control-plane/spend");
 const { resolveRoute } = require("../api/routes");
 const { createDurableLedgerStore } = require("../../packages/control-plane/durable");
 const { createPostgresLedgerStore } = require("../../packages/control-plane/pg-ledger");
@@ -221,6 +222,47 @@ describe("billing", () => {
     assert.equal(writes, 2);
     assert.equal(s.state.claims.sc_credit_balance_usd, after);
     assert.equal(s.gw.ledger.list({})[0].actual_usd, Math.round((5 - after) * 1e6) / 1e6);
+  });
+
+  it("later charges do not erase the proof of one still being retried", async () => {
+    let failNext = true;
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [60_000],
+      patch: async (state, m) => {
+        state.claims = m(state.claims);
+        if (failNext) { failNext = false; throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" }); }
+      },
+    });
+    for (let i = 0; i < 8; i++) await s.gw.handleChatCompletions(body(), AUTH);
+    const before = s.state.claims.sc_credit_balance_usd;
+    assert.ok(s.state.claims.sc_cp_day.t.length <= 2, "confirmed tags are dropped");
+    await s.billing.drain();
+    assert.equal(s.state.claims.sc_credit_balance_usd, before);
+  });
+
+  it("shutdown waits for a retry that is already writing", async () => {
+    let writes = 0;
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [5],
+      patch: async (state, m) => {
+        if (++writes === 1) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
+        await tick(50);
+        state.claims = m(state.claims);
+      },
+    });
+    await s.gw.handleChatCompletions(body(), AUTH);
+    await tick(20);
+    await s.billing.drain();
+    assert.ok(s.state.claims.sc_credit_balance_usd < 5);
+  });
+
+  it("a charge still being retried counts toward the day's spend", async () => {
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [60_000],
+      patch: async () => { throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" }); },
+    });
+    await s.gw.handleChatCompletions(body(), AUTH);
+    assert.ok(sumDaySpendUsd(s.gw.ledger.list({}), { org_id: "o" }) > 0);
   });
 
   it("shutdown finishes waiting charges instead of dropping them", async () => {
