@@ -125,8 +125,8 @@ function createCreditBilling(deps = {}) {
   // long, and is dropped after four times as long (a late settle inside that window still charges).
   const holdTtlMs = Number(env.SC_CP_HOLD_TTL_MS) > 0 ? Number(env.SC_CP_HOLD_TTL_MS) : 30 * 60_000;
 
-  // Long enough that two charges never share one, short enough for the 1,000-byte claims.
-  const tagOf = (id) => String(id).slice(-12);
+  // 48 random bits in 8 characters: two charges never share one, and many fit in the 1,000-byte claims.
+  const tagOf = (id) => Buffer.from(String(id).slice(-12), "hex").toString("base64url");
 
   function sweep() {
     const cutoff = now() - holdTtlMs * 4;

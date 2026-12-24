@@ -471,7 +471,7 @@ describe("audit follow-up", () => {
   it("charge tags are long enough not to collide", async () => {
     const s = setup(async () => ok());
     await s.gw.handleChatCompletions(body(), AUTH);
-    assert.ok(s.state.claims.sc_cp_day.t[0].length >= 12);
+    assert.match(s.state.claims.sc_cp_day.t[0], /^[\w-]{8}$/);
   });
 
   it("drain waits for a recovered charge to reach the ledger, and a ledger failure keeps it charged", async () => {
