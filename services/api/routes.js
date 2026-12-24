@@ -203,7 +203,7 @@ function resolveAnyRoute(pathname, searchParams = new URLSearchParams()) {
   for (const [k, v] of searchParams.entries()) query[k] = v;
   if (hit.query) Object.assign(query, hit.query);
 
-  return { handler: hit.handler, query, rawBody: !!hit.rawBody, maxBodyBytes: hit.maxBodyBytes };
+  return { handler: hit.handler, query, rawBody: !!hit.rawBody, maxBodyBytes: hit.maxBodyBytes, bearerFirst: hit.bearerFirst };
 }
 
 module.exports = { resolveRoute, ROOT };

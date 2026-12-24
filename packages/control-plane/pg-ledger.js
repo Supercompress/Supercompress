@@ -114,6 +114,7 @@ function createPostgresLedgerStore(options = {}) {
          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20::jsonb
        )
        ON CONFLICT (id) DO UPDATE SET
+         idempotency_key = EXCLUDED.idempotency_key,
          status = EXCLUDED.status,
          updated_at = EXCLUDED.updated_at,
          reservation_id = EXCLUDED.reservation_id,

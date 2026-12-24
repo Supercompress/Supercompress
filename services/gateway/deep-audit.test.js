@@ -4,6 +4,9 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { createWiredGateway } = require("./wire");
 const { writeOpenAiSse } = require("./http");
 const { iterateSseData } = require("./providers/sse");
@@ -13,6 +16,9 @@ const { eligibleBlocks } = require("./compress");
 const { createCreditBilling, dailyCapUsd } = require("../../api/_lib/cp-billing");
 const { httpStatusFor } = require("../../packages/control-plane/request-obs");
 const { createServer } = require("../api/server");
+const { resolveRoute } = require("../api/routes");
+const { createDurableLedgerStore } = require("../../packages/control-plane/durable");
+const { createPostgresLedgerStore } = require("../../packages/control-plane/pg-ledger");
 
 const AUTH = { org_id: "o", key_id: "k" };
 const tick = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -112,11 +118,59 @@ describe("idempotency", () => {
 
   it("one key with a different body is refused, not answered with the old response", async () => {
     const s = setup(async () => ok());
-    await s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    const { model, messages } = body();
+    await s.gw.handleChatCompletions({ model, messages, idempotency_key: "a" }, AUTH);
+    const reordered = await s.gw.handleChatCompletions({ idempotency_key: "a", messages, model }, AUTH);
+    assert.equal(reordered.idempotent_replay, true, "field order is not a different request");
     const other = body({ idempotency_key: "a", messages: [{ role: "user", content: "something else" }] });
     const ctx = await s.gw.handleChatCompletions(other, AUTH);
     assert.equal(ctx.error.code, "idempotency_key_reused");
     assert.equal(httpStatusFor(ctx.error), 422);
+  });
+});
+
+describe("released keys in the other ledgers", () => {
+  it("file ledger: a failed attempt and its retry stay separate after a restart", () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sc-ledger-")), "ledger.json");
+    const store = createDurableLedgerStore({ path: file });
+    store.create({ id: "first", idempotency_key: "a" });
+    store.finalize("first", { error_class: "error" });
+    store.releaseIdempotency("a");
+    store.create({ id: "retry", idempotency_key: "a" });
+    store.finalize("retry", { actual_usd: 1 });
+    const reopened = createDurableLedgerStore({ path: file });
+    assert.equal(reopened.list({}).length, 2);
+    assert.equal(reopened.getByIdempotency("a").id, "retry");
+    assert.equal(reopened.get("retry").error_class, undefined);
+  });
+
+  it("Postgres ledger: the old row gives up the unique key before the retry is saved", async () => {
+    const saved = new Map();
+    const pool = { async query(sql, args) {
+      if (/^\s*INSERT INTO sc_cp_ledger/.test(sql)) {
+        const [id, key] = args;
+        const updatesKey = /DO UPDATE SET[\s\S]*idempotency_key = EXCLUDED/.test(sql);
+        for (const [other, k] of saved) if (key && k === key && other !== id) throw new Error("unique violation");
+        if (!saved.has(id) || updatesKey) saved.set(id, key);
+      }
+      return { rows: [] };
+    } };
+    const store = createPostgresLedgerStore({ pool });
+    store.create({ id: "first", idempotency_key: "a" });
+    await store.flush();
+    store.releaseIdempotency("a");
+    store.create({ id: "retry", idempotency_key: "a" });
+    await store.flush();
+    assert.deepEqual([...saved], [["first", null], ["retry", "a"]]);
+  });
+
+  it("wallet reservations: a retry gets its own reservation and is charged", async () => {
+    let calls = 0;
+    const s = setup(async () => (++calls === 1 ? fail(503) : ok()), { billing: null, enforceReserve: true, seedBalance: 10 });
+    await s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    const retry = await s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    assert.equal(retry.billing_error, undefined);
+    assert.ok(retry.actual_usd > 0);
   });
 });
 
@@ -215,6 +269,16 @@ describe("providers", () => {
     assert.equal(httpStatusFor((await s.gw.handleChatCompletions(body(), AUTH)).error), 503);
   });
 
+  it("auto: 503 when a usable model is down, even if others are ruled out for other reasons", async () => {
+    const models = [
+      { id: "small", provider: "openai", max_context_tokens: 10, capabilities: ["chat"], tier: 3 },
+      { id: "usable", provider: "openai", max_context_tokens: 1e6, capabilities: ["chat"], tier: 3 },
+    ];
+    const s = setup(async () => ok(), { catalog: models, health: { usable: "down" } });
+    const ctx = await s.gw.handleChatCompletions(body({ model: "auto" }), AUTH);
+    assert.equal(httpStatusFor(ctx.error), 503);
+  });
+
   it("Anthropic: drops empty text parts and keeps images in tool results", () => {
     const { messages } = buildAnthropicBody({ normalized: { messages: [
       { role: "user", content: [{ type: "text", text: "" }, { type: "text", text: "q" }] },
@@ -234,7 +298,9 @@ describe("shared machine", () => {
 
   it("does not wait for a large body from a caller with no API key", async () => {
     let sawBody;
-    const route = { bearerFirst: true, maxBodyBytes: 1e7, handler: (req, res) => { sawBody = req.body; res.statusCode = 401; res.end(); } };
+    // Flags come from the real router, so dropping them there fails this test.
+    const real = resolveRoute("/v1/chat/completions");
+    const route = { ...real, handler: (req, res) => { sawBody = req.body; res.statusCode = 401; res.end(); } };
     const server = createServer(() => route);
     await new Promise((r) => server.listen(0, r));
     try {

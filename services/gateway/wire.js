@@ -107,11 +107,20 @@ function createReplayCache({ max = 1000, ttlMs = 86_400_000 } = {}) {
   };
 }
 
+/** JSON with object keys sorted, so field order does not change the text. */
+function stableJson(value) {
+  return JSON.stringify(value, (_k, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]))
+      : v
+  );
+}
+
 /** Identity of a request body, ignoring the key itself: one key must mean one request. */
 function requestFingerprint(normalized) {
   const { idempotency_key: _key, metadata, ...rest } = normalized?.raw || {};
   const { idempotency_key: _metaKey, ...meta } = metadata || {};
-  return crypto.createHash("sha256").update(JSON.stringify([rest, meta])).digest("hex");
+  return crypto.createHash("sha256").update(stableJson([rest, meta])).digest("hex");
 }
 
 function ephemeralRequestId() {
@@ -288,8 +297,9 @@ function createWiredGateway(options = {}) {
 
   /** Down models are an outage (503, retry), not a request the catalog cannot serve (422). */
   function outageError(decision) {
-    const rows = (decision?.eligibility || []).filter((e) => !e.fit);
-    if (!rows.length || !rows.every((e) => e.reasons.length === 1 && e.reasons[0] === "health_down")) return null;
+    // Some model would have served this if it were up; others may be ruled out for good reasons.
+    const down = (e) => !e.fit && e.reasons.length === 1 && e.reasons[0] === "health_down";
+    if (!(decision?.eligibility || []).some(down)) return null;
     return {
       class: "error",
       status: 503,
@@ -604,7 +614,9 @@ function createWiredGateway(options = {}) {
         ctx.error = { class: "rejected", message: err.code || "money_store_unavailable" };
         return ctx;
       }
-      const idem = idemEarly || `auto_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+      // One reservation per attempt: the ledger already stops duplicates, and a retry that
+      // reused the client's key would get the first attempt's released reservation back.
+      const idem = `${idemEarly || "auto"}_${crypto.randomBytes(8).toString("hex")}`;
       try {
         const rsv = await money.reserve(walletFor(ctx), amount, idem, seedBalance);
         ctx.reservation = rsv;
