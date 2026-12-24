@@ -112,6 +112,11 @@ module.exports = async function chatCompletions(req, res) {
   try {
     owner = await authenticateKey(token);
   } catch (err) {
+    if (err?.status !== 401 && err?.code !== "auth/user-not-found") {
+      // The key store or Firebase is down: a 401 would tell the client its good key is bad.
+      console.error("[cp] key check failed", requestId, err?.code || err?.message);
+      return openAiError(res, 503, "Could not check the API key. Retry shortly.", { code: "auth_unavailable", request_id: requestId });
+    }
     return openAiError(res, 401, err.message || "Invalid API key", { code: "invalid_api_key", request_id: requestId });
   }
   if (!owner) {

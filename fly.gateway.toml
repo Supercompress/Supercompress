@@ -51,6 +51,11 @@ kill_timeout = 300
   min_machines_running = 1
   processes = ["app"]
 
+  # Fly cuts a connection after 60s with no bytes. A non-streaming answer sends nothing until it
+  # is done, so allow the full upstream timeout (streams also send keep-alive comments).
+  [http_service.http_options]
+    idle_timeout = 300
+
   [http_service.concurrency]
     type = "requests"
     # Requests are I/O-bound (waiting on providers); compress work is bounded per request.

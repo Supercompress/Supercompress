@@ -111,6 +111,10 @@ function createProvider(options = {}) {
       if (allowStubFallback && !requireLive && (err.code === missing || err.message === missing)) {
         return callStubProvider(ctx);
       }
+      if (err.code === missing) {
+        // Our configuration problem: a 401 would tell the customer their own key is bad.
+        err.status = 502;
+      }
       throw err;
     }
   }

@@ -47,10 +47,9 @@ function billingErr(code, message, status) {
 }
 
 function dailyCapUsd(claims, env = process.env) {
-  const own = Number(claims?.sc_cp_daily_cap_usd);
-  if (Number.isFinite(own) && own >= 0) return own;
-  const envCap = Number(env.SC_CP_DAILY_CAP_USD);
-  return Number.isFinite(envCap) && envCap >= 0 ? envCap : DEFAULT_DAILY_CAP_USD;
+  // Unset (null or "") is not zero: Number() would turn it into a cap of $0.
+  const cap = (raw) => (raw == null || raw === "" || !(Number(raw) >= 0) ? null : Number(raw));
+  return cap(claims?.sc_cp_daily_cap_usd) ?? cap(env.SC_CP_DAILY_CAP_USD) ?? DEFAULT_DAILY_CAP_USD;
 }
 
 /** Gateway fee as a fraction (0.10 = 10%). SC_CP_FEE_PCT=0 turns it off; capped at 100%. */
@@ -112,6 +111,7 @@ function createCreditBilling(deps = {}) {
     if (feeMode === "savings_cap") fee = Math.min(fee, Math.max(0, Number(savedUsd) || 0));
     return roundUsd(list + fee);
   }
+  const retryDelaysMs = deps.retryDelaysMs || [5_000, 30_000, 120_000];
   const now = deps.now || Date.now;
   // A hold a crashed or abandoned request never settled stops reserving balance after this
   // long, and is dropped after four times as long (a late settle inside that window still charges).
@@ -136,6 +136,9 @@ function createCreditBilling(deps = {}) {
       throw billingErr("billing_unavailable", "Gateway billing needs the claims ledger", 503);
     }
     let claims;
+    // A settle can land while the claims are being read: its hold is gone but the balance read
+    // is the old one. Counting holds on both sides of the read keeps those dollars reserved.
+    const pendingBefore = outstanding(uid);
     try {
       claims = await getClaims(uid);
     } catch (err) {
@@ -153,7 +156,7 @@ function createCreditBilling(deps = {}) {
         );
       }
     }
-    const pending = outstanding(uid);
+    const pending = Math.max(pendingBefore, outstanding(uid));
     const available = roundUsd(gatewaySpendableUsd(claims) - pending);
     if (available <= MIN_HOLD_USD) {
       const bonusOnly = (Number(claims.sc_credit_balance_usd) || 0) - pending > MIN_HOLD_USD;
@@ -183,10 +186,49 @@ function createCreditBilling(deps = {}) {
 
   async function settle(id, actualUsd, meta = {}) {
     const h = holds.get(id);
-    if (!h) return { charged_usd: 0, already: true };
-    holds.delete(id);
+    if (!h || h.settling) return { charged_usd: 0, already: true };
     const want = chargeFor(actualUsd, meta?.saved_list_usd);
-    if (!(want > 0)) return { charged_usd: 0 };
+    if (!(want > 0)) {
+      holds.delete(id);
+      return { charged_usd: 0 };
+    }
+    // The hold stays until the charge lands, so the same dollars cannot be held again meanwhile.
+    h.settling = true;
+    try {
+      const charged_usd = await charge(h, want);
+      holds.delete(id);
+      return { charged_usd };
+    } catch (err) {
+      // A conflict or throttle means nothing was written: keep the hold and try again later.
+      // Any other failure may have landed, so retrying could charge twice.
+      if (err?.code === "claims_patch_conflict") retryLater(id, h, want, meta);
+      else holds.delete(id);
+      throw err;
+    }
+  }
+
+  function retryLater(id, h, want, meta, attempt = 0) {
+    if (attempt >= retryDelaysMs.length) {
+      holds.delete(id);
+      console.error("[cp] settle abandoned", meta?.request_id || id, `usd=${want}`);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const usd = await charge(h, want);
+        holds.delete(id);
+        console.log("[cp] settle recovered", meta?.request_id || id, `usd=${usd}`);
+      } catch (err) {
+        if (err?.code === "claims_patch_conflict") return retryLater(id, h, want, meta, attempt + 1);
+        holds.delete(id);
+        console.error("[cp] settle abandoned", meta?.request_id || id, `usd=${want}`, err?.code || err?.message);
+      }
+    }, retryDelaysMs[attempt]);
+    if (typeof timer.unref === "function") timer.unref();
+  }
+
+  /** Debit the balance and add to today's spend; returns what was actually charged. */
+  async function charge(h, want) {
     let charged = 0;
     const today = dayKey();
     await patchClaims(h.uid, (live) => {
@@ -198,11 +240,12 @@ function createCreditBilling(deps = {}) {
         sc_cp_day: { d: today, u: roundUsd(daySpendUsd(live, today) + charged) },
       };
     });
-    return { charged_usd: charged };
+    return charged;
   }
 
   async function release(id) {
-    holds.delete(id);
+    // A hold being settled is owed money: only the settle may drop it.
+    if (!holds.get(id)?.settling) holds.delete(id);
   }
 
   return { hold, settle, release, outstanding, _holds: holds };

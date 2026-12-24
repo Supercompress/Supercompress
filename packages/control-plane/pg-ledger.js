@@ -336,6 +336,16 @@ function createPostgresLedgerStore(options = {}) {
       const id = byIdem.get(String(key));
       return id ? snapshot(id) : null;
     },
+    releaseIdempotency: (key) => {
+      const id = byIdem.get(String(key));
+      byIdem.delete(String(key));
+      // The column is UNIQUE: clear it on the old row before a new one takes the key.
+      const rec = id ? mem.get(id) : null;
+      if (rec) {
+        rec.idempotency_key = undefined;
+        schedulePersist(id);
+      }
+    },
     list,
     clear,
     LIFECYCLE,

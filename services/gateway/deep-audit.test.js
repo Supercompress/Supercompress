@@ -1,0 +1,252 @@
+"use strict";
+
+/** Regression tests for the 2026-12-24 control-plane audit. Each names the failure it pins. */
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { createWiredGateway } = require("./wire");
+const { writeOpenAiSse } = require("./http");
+const { iterateSseData } = require("./providers/sse");
+const { upstreamHttpError } = require("./providers/upstream");
+const { buildAnthropicBody } = require("./providers/anthropic");
+const { eligibleBlocks } = require("./compress");
+const { createCreditBilling, dailyCapUsd } = require("../../api/_lib/cp-billing");
+const { httpStatusFor } = require("../../packages/control-plane/request-obs");
+const { createServer } = require("../api/server");
+
+const AUTH = { org_id: "o", key_id: "k" };
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+const body = (extra = {}) => ({ model: "gpt-6.1-sol", messages: [{ role: "user", content: "hello" }], ...extra });
+const ok = (content = "hi", usage = { prompt_tokens: 1000, completion_tokens: 100 }) =>
+  new Response(JSON.stringify({ model: "m", choices: [{ message: { content }, finish_reason: "stop" }], usage }));
+const fail = (status, message = "x", code) =>
+  new Response(JSON.stringify({ error: { message, code } }), { status });
+const sse = (events, sep = "\n\n") =>
+  new Response(events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}${sep}`).join(""));
+const delta = (d, finish_reason = null) => ({ choices: [{ index: 0, delta: d, finish_reason }] });
+
+function setup(fetchImpl, { patch, retryDelaysMs, ...options } = {}) {
+  const state = { claims: { sc_credit_balance_usd: 5, sc_pro: "active" } };
+  const billing = createCreditBilling({
+    env: {},
+    retryDelaysMs,
+    claimsLedger: () => true,
+    getClaims: async () => state.claims,
+    patchClaims: patch ? (uid, m) => patch(state, m) : async (_uid, m) => (state.claims = m(state.claims)),
+  });
+  const gw = createWiredGateway({
+    billing,
+    openaiApiKey: "k",
+    fetchImpl,
+    allowStubFallback: false,
+    enableLedger: true,
+    enableRouting: true,
+    compress: async (ctx) => ctx,
+    deferStreamFinalize: true,
+    ...options,
+  });
+  return { gw, billing, state, held: () => billing.outstanding("o") };
+}
+
+function fakeRes() {
+  const res = { out: "", setHeader() {}, write: (s) => (res.out += s), end: (s) => { res.out += s || ""; res.writableEnded = true; } };
+  return res;
+}
+
+async function stream(gw, req) {
+  const ctx = await gw.handleChatCompletions(req, AUTH);
+  const res = fakeRes();
+  await writeOpenAiSse(res, ctx);
+  await gw.finalizeDeferred(ctx);
+  return { ctx, out: res.out };
+}
+
+describe("idempotency", () => {
+  it("a retry after a provider failure runs again and leaves no hold behind", async () => {
+    let calls = 0;
+    const s = setup(async () => (++calls === 1 ? fail(503) : ok()));
+    const first = await s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    const second = await s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    assert.equal(first.error.status, 503);
+    assert.equal(second.openai.choices[0].message.content, "hi");
+    assert.equal(s.held(), 0);
+  });
+
+  it("a duplicate of a running request gets 409 and does not break or unbill the original", async () => {
+    const s = setup(async () => { await tick(40); return ok(); });
+    const original = s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    await tick(10);
+    const dup = await s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    assert.equal(dup.error.code, "idempotency_key_in_progress");
+    assert.equal((await original).aborted, false);
+    assert.ok(s.state.claims.sc_credit_balance_usd < 5, "the original is charged");
+    assert.equal(s.held(), 0);
+  });
+
+  it("two requests racing on one key: one runs, one gets 409", async () => {
+    let calls = 0;
+    const s = setup(async () => { calls++; await tick(20); return ok(); });
+    const both = await Promise.all([1, 2].map(() => s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH)));
+    assert.equal(calls, 1);
+    assert.deepEqual(both.map((c) => c.error?.status || 200).sort(), [200, 409]);
+    assert.equal(s.held(), 0);
+  });
+
+  it("a rejected request under a running key does not finalize the running row", async () => {
+    const s = setup(async () => { await tick(40); return ok(); });
+    const original = s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    await tick(10);
+    await s.gw.handleChatCompletions(body({ idempotency_key: "a", model: "nope" }), AUTH);
+    assert.equal((await original).aborted, false);
+  });
+
+  it("a streamed replay returns the saved answer and tool calls", async () => {
+    const call = { index: 0, id: "t1", type: "function", function: { name: "f", arguments: "{}" } };
+    const s = setup(async () => sse([delta({ content: "ANSWER" }), delta({ tool_calls: [call] }), delta({}, "tool_calls"), "[DONE]"]));
+    await stream(s.gw, body({ idempotency_key: "a", stream: true }));
+    const { out } = await stream(s.gw, body({ idempotency_key: "a", stream: true }));
+    assert.match(out, /ANSWER/);
+    assert.match(out, /"id":"t1"/);
+    assert.match(out, /"finish_reason":"tool_calls"/);
+  });
+
+  it("one key with a different body is refused, not answered with the old response", async () => {
+    const s = setup(async () => ok());
+    await s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH);
+    const other = body({ idempotency_key: "a", messages: [{ role: "user", content: "something else" }] });
+    const ctx = await s.gw.handleChatCompletions(other, AUTH);
+    assert.equal(ctx.error.code, "idempotency_key_reused");
+    assert.equal(httpStatusFor(ctx.error), 422);
+  });
+});
+
+describe("billing", () => {
+  it("n > 1 is refused instead of billed and dropped", async () => {
+    const s = setup(async () => assert.fail("provider must not be called"));
+    const ctx = await s.gw.handleChatCompletions(body({ n: 3 }), AUTH);
+    assert.equal(ctx.error.status, 400);
+  });
+
+  it("a stream without a usage report is priced on what was streamed, not on max_tokens", async () => {
+    const s = setup(async () => sse([delta({ content: "hi" }), delta({}, "stop"), "[DONE]"]));
+    const { ctx } = await stream(s.gw, body({ stream: true }));
+    assert.ok(ctx.actual_usd > 0 && ctx.actual_usd < 0.001, `charged ${ctx.actual_usd}`);
+  });
+
+  it("a conflicting balance write is retried; the hold stays until the charge lands", async () => {
+    let writes = 0;
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [20],
+      patch: async (state, m) => {
+        if (++writes === 1) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
+        state.claims = m(state.claims);
+      },
+    });
+    await s.gw.handleChatCompletions(body(), AUTH);
+    assert.ok(s.held() > 0);
+    assert.equal(s.state.claims.sc_credit_balance_usd, 5);
+    await tick(60);
+    assert.equal(s.held(), 0);
+    assert.ok(s.state.claims.sc_credit_balance_usd < 5);
+  });
+
+  it("a write that may have landed is never retried", async () => {
+    let writes = 0;
+    const s = setup(async () => ok(), {
+      retryDelaysMs: [5],
+      patch: async () => { writes++; throw Object.assign(new Error("?"), { code: "claims_patch_unverified" }); },
+    });
+    await s.gw.handleChatCompletions(body(), AUTH);
+    await tick(30);
+    assert.equal(writes, 1);
+    assert.equal(s.held(), 0);
+  });
+
+  it("an unexpected throw releases the hold and closes the ledger row", async () => {
+    const s = setup(async () => ok(), { compress: async () => { throw new Error("boom"); } });
+    await assert.rejects(s.gw.handleChatCompletions(body({ idempotency_key: "a" }), AUTH), /boom/);
+    assert.equal(s.held(), 0);
+    assert.equal(s.gw.ledger.list({})[0].status, "finalized");
+  });
+
+  it("an unset daily cap is the default, not $0", () => {
+    assert.equal(dailyCapUsd({ sc_cp_daily_cap_usd: null }, { SC_CP_DAILY_CAP_USD: "" }), 25);
+    assert.equal(dailyCapUsd({ sc_cp_daily_cap_usd: 0 }, {}), 0);
+  });
+});
+
+describe("providers", () => {
+  it("reads CRLF event streams, including a CRLF split across chunks", async () => {
+    const parts = ['data: {"a":1}\r\n\r', '\ndata: {"b":', '2}\r\n\r\ndata: [DONE]\r\n\r\n'];
+    const res = new Response(new ReadableStream({
+      async start(c) {
+        for (const p of parts) { c.enqueue(new TextEncoder().encode(p)); await tick(1); }
+        c.close();
+      },
+    }));
+    const seen = [];
+    let done = false;
+    for await (const d of iterateSseData(res, { onDone: () => (done = true) })) seen.push(d);
+    assert.deepEqual(seen, ['{"a":1}', '{"b":2}']);
+    assert.equal(done, true);
+  });
+
+  it("a stream cut off before its end marker is an error, not a finished answer", async () => {
+    const s = setup(async () => sse([delta({ content: "half an ans" })]));
+    const { ctx, out } = await stream(s.gw, body({ stream: true }));
+    assert.match(out, /upstream_stream_error/);
+    assert.doesNotMatch(out, /"finish_reason":"stop"/);
+    assert.equal(ctx.aborted, true);
+    assert.equal(s.state.claims.sc_credit_balance_usd, 5);
+  });
+
+  it("problems with our provider account never reach the customer as their own", () => {
+    assert.equal(upstreamHttpError("deepseek", 402, { error: { message: "Insufficient Balance" } }).status, 502);
+    assert.equal(upstreamHttpError("google", 400, [{ error: { message: "API key not valid." } }]).status, 502);
+    const limited = upstreamHttpError("openai", 429, { error: { message: "limit for organization org-abc123" } });
+    assert.equal(limited.status, 429);
+    assert.doesNotMatch(limited.message, /org-/);
+    assert.equal(upstreamHttpError("openai", 404, { error: { message: "Project proj_abc123 has no access" } }).message, "Project [redacted] has no access");
+  });
+
+  it("a model whose provider is down is a 503, not a 422", async () => {
+    const s = setup(async () => fail(500));
+    for (let i = 0; i < 3; i++) await s.gw.handleChatCompletions(body(), AUTH);
+    assert.equal(httpStatusFor((await s.gw.handleChatCompletions(body(), AUTH)).error), 503);
+  });
+
+  it("Anthropic: drops empty text parts and keeps images in tool results", () => {
+    const { messages } = buildAnthropicBody({ normalized: { messages: [
+      { role: "user", content: [{ type: "text", text: "" }, { type: "text", text: "q" }] },
+      { role: "assistant", content: null, tool_calls: [{ id: "t", function: { name: "shot", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "t", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA" } }] },
+    ] } }, "claude-sonnet-5-5");
+    assert.deepEqual(messages[0].content, [{ type: "text", text: "q" }]);
+    assert.equal(messages[2].content[0].content[0].type, "image");
+  });
+});
+
+describe("shared machine", () => {
+  it("bounds how much text one request may compress on the event loop", () => {
+    const messages = [300_000, 300_000, 50_000].map((n) => ({ role: "tool", content: "x".repeat(n) }));
+    assert.deepEqual(eligibleBlocks([...messages, { role: "user", content: "q" }]).map((b) => b.length), [300_000, 50_000]);
+  });
+
+  it("does not wait for a large body from a caller with no API key", async () => {
+    let sawBody;
+    const route = { bearerFirst: true, maxBodyBytes: 1e7, handler: (req, res) => { sawBody = req.body; res.statusCode = 401; res.end(); } };
+    const server = createServer(() => route);
+    await new Promise((r) => server.listen(0, r));
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+      const res = await fetch(url, { method: "POST", body: JSON.stringify({ messages: ["x"] }), headers: { "content-type": "application/json" } });
+      assert.equal(res.status, 401);
+      assert.deepEqual(sawBody, {});
+      await fetch(url, { method: "POST", body: '{"a":1}', headers: { "content-type": "application/json", authorization: "Bearer sc_live_x" } });
+      assert.deepEqual(sawBody, { a: 1 });
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});

@@ -59,8 +59,11 @@ module.exports = async function models(req, res) {
   let owner = null;
   try {
     owner = await authenticateKey(token);
-  } catch (_) {
-    owner = null;
+  } catch (err) {
+    if (err?.status !== 401 && err?.code !== "auth/user-not-found") {
+      res.setHeader("Retry-After", "1");
+      return json(res, 503, { error: { message: "Could not check the API key. Retry shortly.", type: "server_error", code: "auth_unavailable" } });
+    }
   }
   if (!owner) {
     return json(res, 401, { error: { message: "Invalid API key", type: "authentication_error" } });

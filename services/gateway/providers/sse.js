@@ -31,11 +31,14 @@ function parseSseBlock(chunk) {
  * @param {Response} res
  * @returns {AsyncGenerator<string>}
  */
-async function* iterateSseData(res) {
+async function* iterateSseData(res, { onDone } = {}) {
   if (!res.body || typeof res.body.getReader !== "function") {
-    const text = await res.text();
+    const text = (await res.text()).replace(/\r\n?/g, "\n");
     for (const rec of parseSseBlock(text)) {
-      if (rec.data === "[DONE]") return;
+      if (rec.data === "[DONE]") {
+        onDone?.();
+        return;
+      }
       yield rec.data;
     }
     return;
@@ -44,25 +47,32 @@ async function* iterateSseData(res) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buf.indexOf("\n\n")) !== -1) {
-      const block = buf.slice(0, idx);
-      buf = buf.slice(idx + 2);
-      for (const rec of parseSseBlock(block)) {
-        if (rec.data === "[DONE]") return;
-        yield rec.data;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (!done) buf += decoder.decode(value, { stream: true });
+      // The SSE spec allows CRLF line ends. Keep a trailing CR back: its LF may be next.
+      const heldCr = !done && buf.endsWith("\r");
+      buf = (heldCr ? buf.slice(0, -1) : buf).replace(/\r\n?/g, "\n");
+      // At the end, whatever is left counts as the last block.
+      const end = done ? buf.length : buf.lastIndexOf("\n\n") + 2;
+      if (end > 1 || done) {
+        const ready = buf.slice(0, end);
+        buf = buf.slice(end);
+        for (const rec of parseSseBlock(ready)) {
+          if (rec.data === "[DONE]") {
+            onDone?.();
+            return;
+          }
+          yield rec.data;
+        }
       }
+      if (heldCr) buf += "\r";
+      if (done) return;
     }
-  }
-  if (buf.trim()) {
-    for (const rec of parseSseBlock(buf)) {
-      if (rec.data === "[DONE]") return;
-      yield rec.data;
-    }
+  } finally {
+    // Stopped early or finished: let the connection go instead of leaving the body open.
+    Promise.resolve(reader.cancel?.()).catch(() => {});
   }
 }
 

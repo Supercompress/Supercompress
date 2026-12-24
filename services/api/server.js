@@ -12,6 +12,10 @@ const { resolveRoute } = require("./routes");
 const PORT = Number(process.env.PORT || 8080);
 const MAX_BODY = Number(process.env.SC_API_MAX_BODY_BYTES || 200_000);
 
+/** Bytes of request bodies held in memory at once, across all requests (the VM has 1-2 GB). */
+const MAX_BUFFERED_BYTES = Number(process.env.SC_API_MAX_BUFFERED_BYTES || 256 * 1024 * 1024);
+let bufferedBytes = 0;
+
 function wrapRes(res) {
   if (res.__scWrapped) return res;
   res.__scWrapped = true;
@@ -48,15 +52,37 @@ function wrapRes(res) {
   return res;
 }
 
-function readBufferedBody(req, limit) {
+function readBufferedBody(req, res, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let counted = 0;
+    let refused = false;
+    // Counted until the request is over, not just read: the parsed body lives that long.
+    res.once("close", () => {
+      bufferedBytes -= counted;
+      counted = 0;
+    });
     req.on("data", (chunk) => {
+      // Already answered 413/503: drop the rest unread, and uncounted (close has passed).
+      if (refused) return;
       total += chunk.length;
+      if (total <= limit) {
+        counted += chunk.length;
+        bufferedBytes += chunk.length;
+        if (bufferedBytes > MAX_BUFFERED_BYTES) {
+          const err = new Error("Server is busy. Retry shortly.");
+          err.status = 503;
+          refused = true;
+          reject(err);
+          chunks.length = 0;
+          return;
+        }
+      }
       if (total > limit) {
         const err = new Error(`Request body too large (max ${limit} bytes)`);
         err.status = 413;
+        refused = true;
         reject(err);
         chunks.length = 0;
         return;
@@ -115,8 +141,13 @@ async function dispatch(req, res, routeResolver = resolveRoute) {
 
     if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
       req.body = {};
+    } else if (route.bearerFirst && !/^Bearer\s+sc_/i.test(String(req.headers.authorization || ""))) {
+      // Large-body routes: do not buffer megabytes for a caller with no API key. The handler
+      // answers 401 without the body.
+      req.body = {};
+      res.setHeader("Connection", "close");
     } else if (req.body == null) {
-      const buf = await readBufferedBody(req, route.maxBodyBytes || MAX_BODY);
+      const buf = await readBufferedBody(req, res, route.maxBodyBytes || MAX_BODY);
       req.body = parseBody(buf, req.headers["content-type"]);
     }
 

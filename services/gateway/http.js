@@ -12,6 +12,8 @@ function isGatewayEnabled() {
   return flags().gateway;
 }
 
+const HEARTBEAT_MS = 15_000;
+
 function sseData(obj) {
   return `data: ${JSON.stringify(obj)}\n\n`;
 }
@@ -70,6 +72,13 @@ async function writeOpenAiSse(res, ctx) {
   };
   send(openaiStreamChunk({ id, model, created, delta: { role: "assistant", content: "" } }));
 
+  // Fly closes a connection after 60s with no bytes, and reasoning models can think for longer
+  // than that before the first token. SSE comments keep it open; clients ignore them.
+  const heartbeat = setInterval(() => {
+    if (!res.destroyed && !res.writableEnded) res.write(": keep-alive\n\n");
+  }, HEARTBEAT_MS);
+  if (typeof heartbeat.unref === "function") heartbeat.unref();
+
   const stream = ctx.stream;
   let sawToolCalls = false;
   // The client went away: stop reading so the upstream is released and the request is
@@ -93,11 +102,16 @@ async function writeOpenAiSse(res, ctx) {
         if (delta.content || delta.tool_calls) send(openaiStreamChunk({ id, model, created, delta }));
       }
     } else {
-      const text =
-        typeof ctx.provider_result?.output === "string"
-          ? ctx.provider_result.output
-          : ctx.provider_result?.output?.content || "";
+      // No live stream: an idempotent replay carries the saved response instead.
+      const saved = ctx.idempotent_replay ? ctx.openai?.choices?.[0]?.message : null;
+      const output = saved || ctx.provider_result?.output;
+      const text = typeof output === "string" ? output : output?.content || "";
       if (text) send(openaiStreamChunk({ id, model, created, content: text }));
+      if (output?.tool_calls?.length) {
+        sawToolCalls = true;
+        const tool_calls = output.tool_calls.map((tc, index) => ({ index, ...tc }));
+        send(openaiStreamChunk({ id, model, created, delta: { tool_calls } }));
+      }
     }
   } catch (err) {
     send({
@@ -111,9 +125,12 @@ async function writeOpenAiSse(res, ctx) {
       res.end();
     }
     return;
+  } finally {
+    clearInterval(heartbeat);
   }
   if (ctx.client_closed) return;
-  const finish = ctx.provider_result?.finish_reason || (sawToolCalls ? "tool_calls" : "stop");
+  const savedFinish = ctx.idempotent_replay ? ctx.openai?.choices?.[0]?.finish_reason : null;
+  const finish = ctx.provider_result?.finish_reason || savedFinish || (sawToolCalls ? "tool_calls" : "stop");
   send(openaiStreamChunk({ id, model, created, finish }));
   // OpenAI clients that track usage ask for it with stream_options.include_usage: one last
   // chunk with empty choices and the token counts.

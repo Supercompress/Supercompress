@@ -124,6 +124,7 @@ function createDurableLedgerStore(options = {}) {
     get: (id) => mem.get(id),
     getByIdempotency: (key) =>
       typeof mem.getByIdempotency === "function" ? mem.getByIdempotency(key) : null,
+    releaseIdempotency: (key) => mem.releaseIdempotency(key),
     list: (filter) => mem.list(filter),
     clear() {
       mem.clear();

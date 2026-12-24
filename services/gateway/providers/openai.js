@@ -1,7 +1,7 @@
 "use strict";
 
 const { iterateSseData, providerError } = require("./sse");
-const { fetchUpstream, abortError, upstreamHttpError } = require("./upstream");
+const { fetchUpstream, abortError, upstreamHttpError, truncatedStreamError } = require("./upstream");
 
 const DEFAULT_URL = "https://api.openai.com/v1/chat/completions";
 
@@ -133,8 +133,12 @@ function createOpenAIProvider(options = {}) {
 
       // Yields { content?, tool_calls? } deltas; sets finish_reason and usage on the result.
       async function* streamDeltas() {
+        let ended = false;
+        const onDone = () => {
+          ended = true;
+        };
         try {
-          for await (const data of iterateSseData(res)) {
+          for await (const data of iterateSseData(res, { onDone })) {
             if (!data || data === "[DONE]") continue;
             let json;
             try {
@@ -158,7 +162,10 @@ function createOpenAIProvider(options = {}) {
               mergeToolCallDeltas(toolCalls, delta.tool_calls);
               out.tool_calls = delta.tool_calls;
             }
-            if (choice?.finish_reason) ctx.provider_result.finish_reason = choice.finish_reason;
+            if (choice?.finish_reason) {
+              ctx.provider_result.finish_reason = choice.finish_reason;
+              ended = true;
+            }
             if (json.usage) {
               acc.usage = mapUsage(json.usage);
               ctx.provider_result.usage = acc.usage;
@@ -166,6 +173,7 @@ function createOpenAIProvider(options = {}) {
             }
             if (out.content || out.tool_calls) yield out;
           }
+          if (!ended) throw truncatedStreamError(name);
         } catch (err) {
           throw abortError(err, isTimedOut(), ctx.abort_signal);
         } finally {

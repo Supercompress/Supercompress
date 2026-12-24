@@ -29,6 +29,8 @@ const ERROR_CODES = new Set([
   "no_viable_model",
   "over_budget_after_compress",
   "idempotency_key_in_progress",
+  "idempotency_key_reused",
+  "unsupported_parameter",
   "enterprise_denied",
   "client_closed_request",
   "upstream_timeout",
