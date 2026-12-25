@@ -22,6 +22,7 @@ const COUNTS = [
 ];
 const FILE = /^activity-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const opt = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -154,21 +155,29 @@ function createActivityLog(opts = {}) {
     dir = null;
   }
 
-  /** Delete the files past the window: on start, and once each new day a gateway stays up. */
+  function undeleted(err) {
+    // Not worth losing the history over: writing may still work.
+    if (err.code !== "ENOENT") console.warn("[cp] activity log could not delete an expired file", err.code);
+  }
+
   async function prune(oldest) {
     for (const f of await fs.promises.readdir(dir)) {
-      if (FILE.test(f) && FILE.exec(f)[1] < oldest) await fs.promises.unlink(path.join(dir, f));
+      if (FILE.test(f) && FILE.exec(f)[1] < oldest) await fs.promises.unlink(path.join(dir, f)).catch(undeleted);
     }
+  }
+
+  /** Queue a cleanup of the files past the window, once each new day. */
+  function tidy() {
+    const today = dayOf(new Date(now()).toISOString());
+    if (!dir || today === prunedFor) return;
+    prunedFor = today;
+    const oldest = oldestDay();
+    writes = writes.then(() => dir && prune(oldest)).catch(undeleted);
   }
 
   function append(entry) {
     if (!dir) return;
-    const today = dayOf(new Date(now()).toISOString());
-    if (today !== prunedFor) {
-      prunedFor = today;
-      const oldest = oldestDay();
-      writes = writes.then(() => dir && prune(oldest)).catch((err) => failed("cleanup", err));
-    }
+    tidy();
     const file = path.join(dir, `activity-${dayOf(entry.at)}.jsonl`);
     const line = `${JSON.stringify(entry)}\n`; // now: a later charge changes the row in place
     writes = writes.then(() => dir && fs.promises.appendFile(file, line)).catch((err) => failed("write", err));
@@ -182,7 +191,11 @@ function createActivityLog(opts = {}) {
       for (const f of files) {
         const file = path.join(dir, f);
         if (FILE.exec(f)[1] < oldestDay()) {
-          fs.unlinkSync(file);
+          try {
+            fs.unlinkSync(file);
+          } catch (err) {
+            undeleted(err);
+          }
           continue;
         }
         const text = fs.readFileSync(file, "utf8");
@@ -206,6 +219,8 @@ function createActivityLog(opts = {}) {
     }
   }
   if (dir) load();
+  // Expired rows must go even when no calls arrive.
+  if (dir) setInterval(tidy, HOUR_MS).unref();
 
   /** Record one finished call. `rec` is the finalized ledger record. */
   function record(rec) {

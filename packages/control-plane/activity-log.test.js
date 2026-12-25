@@ -96,6 +96,31 @@ test("a gateway that stays up deletes the files past its window", async () => {
   assert.deepEqual(fs.readdirSync(dir).sort(), ["04", "05", "06"].map((d) => `activity-2026-01-${d}.jsonl`));
 });
 
+test("an expired file that cannot be deleted does not stop new history", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const dir = tmp();
+  let now = Date.parse("2026-01-10T12:00:00Z");
+  const log = createActivityLog({ dir, now: () => now, days: 3 });
+  fs.mkdirSync(path.join(dir, "activity-2026-01-01.jsonl")); // unlink fails on a directory
+  log.record(rec("x", "o"));
+  await log.flush();
+  assert.equal(log.query("o").durable, true);
+  assert.ok(fs.existsSync(path.join(dir, "activity-2026-01-10.jsonl")));
+});
+
+test("expired files are deleted while no calls arrive", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const dir = tmp();
+  let now = Date.parse("2026-01-10T12:00:00Z");
+  const log = createActivityLog({ dir, now: () => now, days: 3 });
+  log.record(rec("x", "o"));
+  await log.flush();
+  now += 5 * 86_400_000;
+  t.mock.timers.tick(3_600_000);
+  await log.flush();
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
 test("history survives a restart, skips a cut-off line and drops days past the window", async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, "activity-2020-01-01.jsonl"), "{}\n");
