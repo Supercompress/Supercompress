@@ -279,6 +279,32 @@ describe("launch blockers", () => {
     assert.equal((await run(worst * 1.2)).calls, 1);
   });
 
+  it("a fallback too dear for the cap is skipped and a cheaper one after it is tried", async () => {
+    const model = (id, input) => ({
+      id, provider: "openai", tier: 2, max_context_tokens: 200000,
+      input_usd_per_mtok: input, cache_write_usd_per_mtok: input * 1.25, output_usd_per_mtok: 1,
+    });
+    // At 10k tokens: 0.02 plain; mid passes the router at 0.024 but could cost 0.03.
+    const catalog = [model("first", 2), model("mid", 2.4), model("cheap", 1)];
+    const tried = [];
+    const gw = createWiredGateway({
+      catalog,
+      enableRouting: true,
+      enforceReserve: false,
+      policy: { max_usd_per_request: 0.0262, routing: { fallbacks: ["mid", "cheap"], max_retries: 1 } },
+      provider: async (ctx) => {
+        tried.push(ctx.model_routed);
+        if (ctx.model_routed === "first") throw Object.assign(new Error("busy"), { status: 503 });
+        return okProvider()(ctx);
+      },
+    });
+    const ctx = await gw.handleChatCompletions(
+      body({ model: "first", messages: [{ role: "user", content: "x".repeat(40000) }], max_tokens: 10 }),
+      { org_id: "f", key_id: "k" }
+    );
+    assert.deepEqual(tried, ["first", "cheap"], ctx.error?.message);
+  });
+
   it("LAUNCH-2: an upstream failure mid-stream charges nothing (only client cancels pay)", async () => {
     const paid = fakeBilling(5);
     const gw = createWiredGateway({

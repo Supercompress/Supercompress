@@ -124,7 +124,8 @@ function buildAnthropicBody(ctx, upstreamModel) {
       continue;
     }
     if (role === "tool") {
-      const mark = marked(m.content) ? { cache_control: EPHEMERAL } : {};
+      // The result is sent as one block, so only a mark on its last part keeps its place.
+      const mark = Array.isArray(m.content) ? cacheMark(m.content[m.content.length - 1]) : {};
       if (mark.cache_control) callerMarks++;
       push("user", [
         {

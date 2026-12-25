@@ -159,8 +159,27 @@ describe("pricing edge cases", () => {
     assert.deepEqual(system, content);
   });
 
-  it("prices saved text as plain input when most of the new text was not cached", () => {
+  it("does not move a mark from the middle of a tool result to its end", () => {
+    const build = (marks) => {
+      const content = marks.map((on, i) => ({ type: "text", text: `part ${i}`, ...(on ? { cache_control: MARK } : {}) }));
+      const messages = [
+        { role: "user", content: "q" },
+        { role: "assistant", content: null, tool_calls: [{ id: "t", function: { name: "bash", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "t", content },
+      ];
+      return buildAnthropicBody({ normalized: { messages } }, "claude-opus-5-5");
+    };
+    const middle = build([true, false]);
+    assert.equal(middle.messages.at(-1).content[0].cache_control, undefined);
+    assert.deepEqual(middle.cache_control, MARK, "the gateway caches the conversation instead");
+    const last = build([false, true]);
+    assert.deepEqual(last.messages.at(-1).content[0].cache_control, MARK);
+    assert.equal(last.cache_control, undefined);
+  });
+
+  it("prices saved text as plain input unless all of the new text was cached", () => {
     assert.equal(cost({ input_tokens: 5000, cache_write_tokens: 1000, output_tokens: 10 }, 10000).saved_compression_usd, 0.04);
+    assert.equal(cost({ input_tokens: 5000, cache_write_tokens: 4000, output_tokens: 10 }, 10000).saved_compression_usd, 0.04);
     assert.equal(cost({ input_tokens: 5000, cache_write_tokens: 4990, output_tokens: 10 }, 10000).saved_compression_usd, 0.05);
   });
 

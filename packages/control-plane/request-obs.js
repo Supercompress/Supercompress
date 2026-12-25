@@ -148,9 +148,9 @@ function uncompressedUsage(usage, tokensSaved, tokensSavedNew) {
     input_tokens: (Number(usage.input_tokens) || 0) + saved,
     output_tokens: usage.output_tokens,
     cached_input_tokens: read + seen,
-    // New text counts as a cache write only if most of this call's new text was one. With a
-    // caller's own breakpoint the rest is plain input, which is cheaper.
-    cache_write_tokens: write > 0 && write >= uncached - write ? write + saved - seen : write,
+    // New text counts as a cache write only if all of this call's new text was one. Otherwise
+    // the removed text may have sat past the breakpoint, as plain input, which is cheaper.
+    cache_write_tokens: write > 0 && uncached - write <= 16 ? write + saved - seen : write,
   };
 }
 
