@@ -29,6 +29,8 @@ const store = billing.createCreditBilling({
   patchClaims: async (uid, m) => (accounts[uid] = m({ ...accounts[uid] })),
 });
 billing.processCreditBilling = () => store;
+// The catalog must not depend on what this shell has set.
+for (const name of Object.keys(process.env)) if (/^SC_CP_|_API_KEY$/.test(name)) delete process.env[name];
 process.env.SC_CP_GATEWAY = "1";
 process.env.SC_CP_ROUTE = "1";
 const handler = require("./activity");

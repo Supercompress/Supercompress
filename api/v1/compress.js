@@ -1,7 +1,7 @@
 /**
  * POST /api/v1/compress
  * Authenticated compression endpoint.
- * Rate-limited: 120 req/min per API key + monthly plan token limit.
+ * Rate-limited: 90 requests/min per API key + monthly plan token limit.
  */
 const { json, jsonWithRateLimit, checkRateLimit, clientIp, readBody } = require("../_lib/http");
 const { enforceRateLimits } = require("../_lib/rate-limit-durable");

@@ -322,6 +322,23 @@ test("one error in a long log is served with its surroundings, not refused as a 
   }
 });
 
+test("widening keeps a selected function whole when its lines repeat elsewhere", () => {
+  const other = (i) => `function helper${i}(value) {\n  const result = value + ${i};\n  return result;\n}\n`;
+  const target = "function chargeInvoice(value) {\n  const total = value * TAX_RATE;\n  return result;\n}\n";
+  const parts = Array.from({ length: 400 }, (_, i) => other(i));
+  parts[280] = target;
+  const output = compress(parts.join("\n"), "What does chargeInvoice do?").compressed_text;
+  assert.ok(output.includes(target.trim()), output.slice(0, 400));
+});
+
+test("widening never cuts a CSV field that spans lines", () => {
+  const rows = Array.from({ length: 500 }, (_, i) => `${i},"note ${i}\nsecond line\nthird line\nfourth line\nfifth line\nsixth line"`);
+  rows[200] = "200,card_declined_by_issuer";
+  const input = ["id,note", ...rows].join("\n");
+  const output = compress(input, "Which row is card_declined_by_issuer?").compressed_text;
+  assert.equal((output.match(/"/g) || []).length % 2, 0);
+});
+
 test("a small digest of JSON is not padded into broken fragments", () => {
   const input = JSON.stringify(Array.from({ length: 400 }, (_, id) => ({ id, status: "ok", note: `row ${id}` })), null, 1)
     .replace('"row 212"', '"card_declined by issuer"');

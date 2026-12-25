@@ -2009,6 +2009,22 @@ const COLLAPSE_INPUT_TOKENS = 1000;
 const TAIL_LINES = 5;
 
 /**
+ * Where each digest line sits in the input, or null unless every one is certain. A line that occurs
+ * once is; a repeated one (`return x;`) is only when it directly follows or precedes a certain one.
+ */
+function digestPositions(lines, digest) {
+  const wanted = digest.split("\n");
+  while (wanted.length && !wanted[wanted.length - 1].trim()) wanted.pop();
+  const seen = new Map();
+  lines.forEach((line, i) => seen.set(line, seen.has(line) ? -1 : i));
+  if (wanted.some((line) => !seen.has(line))) return null;
+  const at = wanted.map((line) => seen.get(line));
+  for (let i = 1; i < at.length; i += 1) if (at[i] < 0 && at[i - 1] >= 0 && lines[at[i - 1] + 1] === wanted[i]) at[i] = at[i - 1] + 1;
+  for (let i = at.length - 2; i >= 0; i -= 1) if (at[i] < 0 && at[i + 1] > 0 && lines[at[i + 1] - 1] === wanted[i]) at[i] = at[i + 1] - 1;
+  return at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])) ? at : null;
+}
+
+/**
  * One line kept out of a thousand is often right (a log with one error), but it hides what led up
  * to it, and the hosted guard (compression-safety.js) returns the whole input rather than trust it.
  * Add the lines around each kept line and the end of the text until the digest is worth reading.
@@ -2016,11 +2032,10 @@ const TAIL_LINES = 5;
 function widenSmallDigest(context, out, lines, started) {
   if (out.original_tokens < COLLAPSE_INPUT_TOKENS || out.kept_tokens >= MIN_DIGEST_TOKENS) return out;
   if (out.kept_tokens / out.original_tokens >= SMALL_DIGEST_RATIO || looksLikeJsonText(context)) return out;
-  const inputLines = new Set(lines);
-  // Only when the digest is whole input lines: a rebuilt table row or object has no neighbours here.
-  if (!out.compressed_text.split("\n").every((line) => !line.trim() || inputLines.has(line))) return out;
-  const picked = [...keptLineIndices(lines, out.compressed_text)];
-  if (!picked.length) return out;
+  // A quoted field that spans lines cannot be cut by line.
+  if (headerDelimiter(lines[0]) && lines.some((line) => (line.match(/"/g) || []).length % 2)) return out;
+  const picked = digestPositions(lines, out.compressed_text);
+  if (!picked?.length) return out;
   const cost = (i) => countTokens(lines[i]);
   const kept = new Set(picked);
   let tokens = picked.reduce((sum, i) => sum + cost(i), 0);
