@@ -2032,8 +2032,8 @@ function digestPositions(lines, digest) {
 function widenSmallDigest(context, out, lines, started) {
   if (out.original_tokens < COLLAPSE_INPUT_TOKENS || out.kept_tokens >= MIN_DIGEST_TOKENS) return out;
   if (out.kept_tokens / out.original_tokens >= SMALL_DIGEST_RATIO || looksLikeJsonText(context)) return out;
-  // A quoted field that spans lines cannot be cut by line.
-  if (headerDelimiter(lines[0]) && lines.some((line) => (line.match(/"/g) || []).length % 2)) return out;
+  // A quoted field that spans lines cannot be cut by line. (`import os, sys` is no CSV header.)
+  if (headerDelimiter(lines[0]) && !looksLikeCode(lines[0]) && lines.some((line) => (line.match(/"/g) || []).length % 2)) return out;
   const picked = digestPositions(lines, out.compressed_text);
   if (!picked?.length) return out;
   const cost = (i) => countTokens(lines[i]);

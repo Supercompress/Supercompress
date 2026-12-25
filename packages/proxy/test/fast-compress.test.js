@@ -331,6 +331,15 @@ test("widening keeps a selected function whole when its lines repeat elsewhere",
   assert.ok(output.includes(target.trim()), output.slice(0, 400));
 });
 
+test("an import line with a comma is code, not a CSV header", () => {
+  const parts = Array.from({ length: 400 }, (_, i) => `def helper_${i}(value):\n    result = value + ${i}\n    return result\n`);
+  parts[10] = "def quote():\n    return '\"'\n";
+  parts[280] = "def charge_invoice(value):\n    return value * TAX_RATE\n";
+  const output = compress(["import os, sys", ...parts].join("\n"), "What does charge_invoice do?");
+  assert.match(output.compressed_text, /TAX_RATE/);
+  assert.match(output.selection_reason, /context$/);
+});
+
 test("widening never cuts a CSV field that spans lines", () => {
   const rows = Array.from({ length: 500 }, (_, i) => `${i},"note ${i}\nsecond line\nthird line\nfourth line\nfifth line\nsixth line"`);
   rows[200] = "200,card_declined_by_issuer";
