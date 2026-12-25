@@ -38,6 +38,9 @@ See each integration file for usage examples.
 
 ## How it works
 
-Each wrapper finds the long context in the messages, sends it to SuperCompress with the latest question, and passes the lines that answer it to the model. The response comes back as normal.
+Each wrapper finds the long context in the messages, shortens it for the latest question, and passes the result to the model. The response comes back as normal. Kept lines are never reworded.
 
-Original lines are kept word for word. When nothing can be dropped safely, the text is passed through unchanged. See [how compression works](https://www.supercompress.dev/docs/architecture).
+The languages differ in where that happens:
+
+- **Node.js** wrappers call the hosted API. When nothing can be dropped safely, the text comes back unchanged. See [how compression works](https://www.supercompress.dev/docs/architecture).
+- **Python** wrappers run on your machine and need no key. They keep the share of lines set by `budget_ratio`, choosing the ones closest to the question, and have no safety check. For the hosted engine, call `compress_for_turn(..., mode="precision")` with `SUPERCOMPRESS_API_KEY` set.
