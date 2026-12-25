@@ -304,7 +304,28 @@ test("long queries retain distant evidence without indexing unrelated vocabulary
   const output = compress(lines.join("\n"), query);
   assert.match(output.compressed_text, /answer_one/);
   assert.match(output.compressed_text, /answer_two/);
-  assert.ok(output.lines_kept < 20);
+  assert.ok(output.lines_kept < 40, "a tiny digest gets some surrounding lines, not the noise");
+});
+
+test("one error in a long log is served with its surroundings, not refused as a collapse", () => {
+  const { enforceCompressionSafety } = require("../../../api/_lib/compression-safety");
+  for (const size of [200, 1000, 5000]) {
+    const lines = Array.from({ length: size }, (_, index) => `12:04 INFO wrote chunk ${index * 37 % 9991} ok`);
+    const at = Math.floor(size * 0.7);
+    lines[at] = "12:05 ERROR deploy failed: port 8080 in use";
+    const input = lines.join("\n");
+    const output = compress(input, "Why did the deploy fail?");
+    const served = enforceCompressionSafety(input, output);
+    assert.equal(served.compression_safety.status, "accepted", `${size} lines`);
+    assert.ok(served.kept_tokens < 160);
+    for (const line of [lines[at - 1], lines[at], lines[at + 1], lines[size - 1]]) assert.ok(served.compressed_text.includes(line));
+  }
+});
+
+test("a small digest of JSON is not padded into broken fragments", () => {
+  const input = JSON.stringify(Array.from({ length: 400 }, (_, id) => ({ id, status: "ok", note: `row ${id}` })), null, 1)
+    .replace('"row 212"', '"card_declined by issuer"');
+  assert.doesNotMatch(compress(input, "Which row was card_declined?").selection_reason, /context$/);
 });
 
 test("keeps JSON and HTML whole rather than producing fragments", () => {

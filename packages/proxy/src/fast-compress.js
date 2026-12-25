@@ -2002,10 +2002,55 @@ function noiseFiltered(lines, query) {
   return out.join("\n");
 }
 
+/** Just above the size compression-safety.js treats as a collapse (64 tokens, under 1% of the input). */
+const MIN_DIGEST_TOKENS = 96;
+const SMALL_DIGEST_RATIO = 0.01;
+const COLLAPSE_INPUT_TOKENS = 1000;
+const TAIL_LINES = 5;
+
+/**
+ * One line kept out of a thousand is often right (a log with one error), but it hides what led up
+ * to it, and the hosted guard (compression-safety.js) returns the whole input rather than trust it.
+ * Add the lines around each kept line and the end of the text until the digest is worth reading.
+ */
+function widenSmallDigest(context, out, lines, started) {
+  if (out.original_tokens < COLLAPSE_INPUT_TOKENS || out.kept_tokens >= MIN_DIGEST_TOKENS) return out;
+  if (out.kept_tokens / out.original_tokens >= SMALL_DIGEST_RATIO || looksLikeJsonText(context)) return out;
+  const inputLines = new Set(lines);
+  // Only when the digest is whole input lines: a rebuilt table row or object has no neighbours here.
+  if (!out.compressed_text.split("\n").every((line) => !line.trim() || inputLines.has(line))) return out;
+  const picked = [...keptLineIndices(lines, out.compressed_text)];
+  if (!picked.length) return out;
+  const cost = (i) => countTokens(lines[i]);
+  const kept = new Set(picked);
+  let tokens = picked.reduce((sum, i) => sum + cost(i), 0);
+  const add = (i) => {
+    if (i < 0 || i >= lines.length || kept.has(i) || tokens + cost(i) > MIN_DIGEST_TOKENS * 1.5) return;
+    kept.add(i);
+    tokens += cost(i);
+  };
+  for (let i = 1; i <= TAIL_LINES; i += 1) add(lines.length - i);
+  for (let r = 1; r < lines.length && tokens < MIN_DIGEST_TOKENS; r += 1) {
+    const before = kept.size;
+    for (const i of picked) {
+      add(i - r);
+      add(i + r);
+    }
+    if (kept.size === before && r > 50) break;
+  }
+  if (kept.size === picked.length) return out;
+  const text = [...kept].sort((x, y) => x - y).map((i) => lines[i]).join("\n");
+  return result(context, text, `${out.selection_reason}+context`, started, lines.length, kept.size);
+}
+
 function compress(context, query = "", options = {}) {
   if (typeof context !== "string") return compressCore(context, query, options);
   const started = process.hrtime.bigint();
   const lines = context.split("\n");
+  return widenSmallDigest(context, selectLines(context, query, options, lines, started), lines, started);
+}
+
+function selectLines(context, query, options, lines, started) {
   const out = compressAgentOutput(context, query, options, lines);
   if (out.compressed_text !== context || lines.length < AGENT_OUTPUT_MIN_LINES) return out;
   if (!["insufficient_query_evidence", "no_savings"].includes(out.selection_reason)) return out;
