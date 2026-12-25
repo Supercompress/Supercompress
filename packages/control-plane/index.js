@@ -33,6 +33,7 @@ const { createStoreFromEnv } = require("./store-from-env");
 const { computeRouteEconomics, attachEconomicsToTrace } = require("./economics");
 const { recordToOtelSpan, exportOtelBundle } = require("./otel");
 const { buildOpsInsights, buildOpsOtelExport, buildGatewayView } = require("./insights");
+const { createActivityLog, activityRow } = require("./activity-log");
 const requestObs = require("./request-obs");
 const { createRateLimitStore, rateLimitKey } = require("./rate-limit");
 const { createHealthTracker } = require("./health-tracker");
@@ -40,6 +41,8 @@ const { sumDaySpendUsd, startOfUtcDay } = require("./spend");
 const { withDirLock } = require("./file-lock");
 
 module.exports = {
+  createActivityLog,
+  activityRow,
   flagOn,
   flags,
   createLedgerStore,

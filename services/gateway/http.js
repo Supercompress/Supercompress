@@ -7,7 +7,7 @@
 
 const { createWiredGateway } = require("./wire");
 const { toChatUsage } = require("./adapters/chat-completions");
-const { flags, createStoreFromEnv } = require("../../packages/control-plane");
+const { flags, createStoreFromEnv, createActivityLog } = require("../../packages/control-plane");
 
 function isGatewayEnabled() {
   return flags().gateway;
@@ -158,6 +158,13 @@ async function writeOpenAiSse(res, ctx) {
 let _gw = null;
 let _gwKey = "";
 
+let _activity = null;
+/** Each account's own recent calls and daily totals (GET /v1/activity). */
+function getProcessActivity() {
+  if (!_activity) _activity = createActivityLog({ dir: process.env.SC_CP_ACTIVITY_DIR });
+  return _activity;
+}
+
 function getProcessGateway(options = {}) {
   const prod = process.env.NODE_ENV === "production";
   // No free money in production: wallets start at 0 unless an operator seeds them.
@@ -179,6 +186,7 @@ function getProcessGateway(options = {}) {
     });
   _gw = createWiredGateway({
     deferStreamFinalize: true,
+    activity: getProcessActivity(),
     ...options,
     store,
     seedBalance: Number(seedRaw) || 0,
@@ -192,4 +200,5 @@ module.exports = {
   openaiStreamChunk,
   writeOpenAiSse,
   getProcessGateway,
+  getProcessActivity,
 };

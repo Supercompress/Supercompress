@@ -105,6 +105,7 @@ Config (`fly.gateway.toml`, checked by `node scripts/check-control-plane-release
 | `SC_CP_NK_BUDGET_MS` | `1500` | Neural Keep budget inside a request; then the local compiler |
 | `SC_CP_UPSTREAM_TIMEOUT_MS` | `290000` | whole-response timeout per provider call |
 | `SC_SHUTDOWN_GRACE_MS` | `295000` | drain window after SIGTERM: above the upstream timeout, below Fly `kill_timeout` (300s), so streams running at deploy time finish and settle |
+| `SC_CP_ACTIVITY_DIR` | unset | where `/v1/activity` keeps its history. Unset: in memory, so it starts over with each deploy (the reply's `since` says when). See "What customers see" |
 | `SC_CP_POLICY` / `SC_CP_POLICY_FILE` | optional | gateway-wide policy (allowlist, strategy, fallbacks, ceilings) |
 | `SC_CP_CATALOG` / `SC_CP_CATALOG_FILE` | optional | extra or overriding catalog models |
 
@@ -146,6 +147,22 @@ Secrets (`flyctl secrets import -a supercompress-gateway`; names only, never pas
    `SC_COMPRESS_ENGINE=legacy` again. `POST /api/arena/compare` also runs its hosted comparators
    there unless `ARENA_TOOLS_URL` points elsewhere, so those rows fail while it is stopped
    (the arena page itself redirects away).
+
+## What customers see
+
+`GET /v1/activity` returns the caller's own recent calls, daily totals per model, today's spend against
+the daily cap, and the models and prices this deployment serves. It accepts an API key or a dashboard
+session and never returns prompts or answers. `PATCH /v1/limits {"daily_cap_usd": 5}` lowers the
+account's cap (`sc_cp_cap` claim; `null` clears it). It needs a dashboard session, so an agent cannot
+lift its own limit, and it cannot go above `SC_CP_DAILY_CAP_USD` or the operator's
+`sc_cp_daily_cap_usd` override.
+
+History is in memory by default. To keep it across deploys, add a volume (Fly bills it by the GB):
+`flyctl volumes create activity --size 1 -r sjc -a supercompress-gateway`, a `[mounts]` block with
+`source = "activity"` and `destination = "/data"`, and `SC_CP_ACTIVITY_DIR = "/data/activity"`. The
+image runs as `node`, and a new volume belongs to root, so run this once:
+`flyctl ssh console -a supercompress-gateway -C "chown node /data"`, then restart. If the directory
+cannot be written, the gateway logs `activity log … failed` once and keeps going in memory.
 
 ## Watching it
 
