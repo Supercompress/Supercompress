@@ -38,7 +38,10 @@ after it, so the gateway keeps the prompt prefix byte-identical between calls:
   has to run the tool again.
 - User messages are never compressed, including old ones.
 - At most 400,000 new characters are compressed per request. The rest is sent as is and picked up
-  on the next call, which costs one cache miss.
+  on the next call, which costs one cache miss. A single block over 400,000 is never compressed.
+- Compressed results are kept in memory (32M characters per process). After a restart or an
+  eviction they are worked out again and come out the same, except that a history with over
+  400,000 characters of tool output takes extra calls to catch up, each a cache miss.
 - Anthropic caches only when asked: follow-up calls cache the whole prompt, an agent's first call
   caches its instructions, one-off prompts are not cached. A caller's own `cache_control`
   breakpoints replace these (5-minute lifetime).
@@ -137,10 +140,12 @@ Secrets (`flyctl secrets import -a supercompress-gateway`; names only, never pas
    `llms-full.txt`, `ai-search.json`), not in this repo's `web/`, which never mentions the gateway.
    Its `launch.sh go` runs steps 3–7 and stops before moving www if the live smoke fails.
 
-9. Once `/v1/compress` answers with mode `fast`, nothing calls Neural Keep. Its machine
+9. Once `/v1/compress` answers with mode `fast`, compression no longer calls Neural Keep. Its machine
    (`sc-neural-keep`, 4 shared CPUs, 8 GB, always on) is the largest compute cost, so stop it:
    `flyctl scale count 0 -a sc-neural-keep`. Scale it back to 1 before setting
-   `SC_COMPRESS_ENGINE=legacy` again.
+   `SC_COMPRESS_ENGINE=legacy` again. `POST /api/arena/compare` also runs its hosted comparators
+   there unless `ARENA_TOOLS_URL` points elsewhere, so those rows fail while it is stopped
+   (the arena page itself redirects away).
 
 ## Watching it
 

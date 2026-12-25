@@ -108,7 +108,7 @@ function buildAnthropicBody(ctx, upstreamModel) {
   const messages = [];
   const marked = (content) => (Array.isArray(content) ? content.filter((p) => cacheMark(p).cache_control).length : 0);
   let callerMarks = 0;
-  let systemMarked = false;
+  const systemBlocks = []; // the same text, split where the caller put cache breakpoints
   const push = (role, blocks) => {
     if (!blocks.length) return;
     const last = messages[messages.length - 1];
@@ -120,7 +120,7 @@ function buildAnthropicBody(ctx, upstreamModel) {
     if (role === "system" || role === "developer") {
       const t = textOf(m.content);
       if (t) systemParts.push(t);
-      if (t && marked(m.content)) systemMarked = true;
+      if (t) systemBlocks.push(...(marked(m.content) ? toAnthropicBlocks(m.content) : [{ type: "text", text: t }]));
       continue;
     }
     if (role === "tool") {
@@ -170,10 +170,8 @@ function buildAnthropicBody(ctx, upstreamModel) {
     max_tokens: n.max_tokens != null ? Number(n.max_tokens) : 4096,
     stream: n.stream === true,
   };
-  if (systemParts.length) {
-    const text = systemParts.join("\n\n");
-    body.system = systemMarked ? [{ type: "text", text, cache_control: EPHEMERAL }] : text;
-  }
+  const systemMarks = systemParts.length ? marked(systemBlocks) : 0;
+  if (systemParts.length) body.system = systemMarks ? systemBlocks : systemParts.join("\n\n");
   const p = n.params || {};
   // Claude 4.7 and later reject temperature/top_p/top_k (400), so they are dropped there.
   // Older models take temperature 0-1 (OpenAI allows 0-2).
@@ -204,7 +202,7 @@ function buildAnthropicBody(ctx, upstreamModel) {
       body.tool_choice = { type: "auto", disable_parallel_tool_use: true };
     }
   }
-  addCaching(body, { callerMarks: callerMarks + (systemMarked ? 1 : 0) });
+  addCaching(body, { callerMarks: callerMarks + systemMarks });
   return body;
 }
 

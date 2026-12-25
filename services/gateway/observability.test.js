@@ -487,7 +487,8 @@ describe("ops insights and OTel carry the obs fields", () => {
 
   it("computeCost splits savings so routing + compression = baseline - list", () => {
     const cat = defaultCatalog();
-    const c = computeCost({ catalog: cat, requested: "auto", routed: "gpt-6-luna", inputTokens: 1000, outputTokens: 100, tokensSaved: 4000, chargedUsd: 0.0002 });
+    const c = computeCost({ catalog: cat, requested: "auto", routed: "gpt-6-luna", usage: { input_tokens: 1000, output_tokens: 100 }, tokensSaved: 4000, chargedUsd: 0.0002 });
+    assert.ok(c.list_usd > 0);
     assert.equal(c.baseline_basis, "top_model");
     assert.equal(Math.round((c.saved_routing_usd + c.saved_compression_usd) * 1e6) / 1e6, Math.round((c.baseline_usd - c.list_usd) * 1e6) / 1e6);
     assert.equal(c.saved_compression_usd, 0.0004); // 4000 tok * $0.1/MTok

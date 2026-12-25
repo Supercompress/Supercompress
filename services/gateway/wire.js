@@ -324,16 +324,27 @@ function createWiredGateway(options = {}) {
 
   // What compression saved on this call, at the routed model's list prices. Billing uses it to
   // cap the gateway fee when SC_CP_FEE_MODE=savings_cap.
-  function savedListUsd(ctx) {
-    const cost = computeCost({
+  /** What the call costs beyond the routed estimate if its whole prompt is a cache write. */
+  function cacheWriteExtraUsd(ctx, modelId) {
+    const entry = catalog.get?.(modelId);
+    const sent = ctx.input_tokens_sent_est || 0;
+    return entry ? maxPriceUsd(entry, sent, 0) - priceUsd(entry, sent, 0) : 0;
+  }
+
+  function actualCost(ctx, requested) {
+    return computeCost({
       catalog,
-      requested: ctx.model_routed,
+      requested,
       routed: ctx.model_routed,
       usage: ctx.provider_result?.usage || {},
       tokensSaved: ctx.compress_result?.tokens_saved,
       tokensSavedNew: ctx.compress_result?.tokens_saved_new,
     });
-    return Math.max(0, cost.saved_compression_usd || 0);
+  }
+
+  /** Compression savings only: this also caps the gateway fee. */
+  function savedListUsd(ctx) {
+    return Math.max(0, actualCost(ctx, ctx.model_routed).saved_compression_usd || 0);
   }
 
   async function settleHold(ctx, actualUsd) {
@@ -849,7 +860,11 @@ function createWiredGateway(options = {}) {
       }
 
       // Post-compress spend gate — abort before provider if routed est exceeds reservation/cap.
-      const postUsd = Number(decision.estimated_usd);
+      // The hold can be smaller than asked for (short balance, daily cap), so check it against
+      // the cache-write price too: the charge is not capped at the hold.
+      const postUsd =
+        Number(decision.estimated_usd) +
+        (ctx.reservation?.amount_usd != null ? cacheWriteExtraUsd(ctx, decision.model) : 0);
       const cap =
         ctx.reservation?.amount_usd != null
           ? Number(ctx.reservation.amount_usd)
@@ -900,6 +915,15 @@ function createWiredGateway(options = {}) {
         const step =
           enableRouting && decision ? nextFallback(decision, attempt) : null;
         if (enableRouting && decision && !step) break;
+        // A fallback has to fit the hold as well.
+        if (
+          attempt > 0 &&
+          step &&
+          ctx.reservation?.amount_usd != null &&
+          Number(step.estimated_usd) + cacheWriteExtraUsd(ctx, step.model) > Number(ctx.reservation.amount_usd) + 1e-9
+        ) {
+          break;
+        }
         if (step) {
           ctx.model_routed = step.model;
           ctx.route_decision = step;
@@ -1171,7 +1195,9 @@ function createWiredGateway(options = {}) {
       // The estimate made before the call priced every saved token as new input. The provider's
       // report says how much of the prompt was a cheap cache read: use that instead.
       if (Number(usage.cached_input_tokens) > 0 && ctx.economics) {
-        const saved = savedListUsd(ctx);
+        // Against the model the uncompressed request would have used, which can be a dearer one.
+        const without = ctx.economics.without_compress?.model || ctx.model_routed;
+        const saved = Math.max(0, actualCost(ctx, without).saved_total_usd || 0);
         ctx.economics = { ...ctx.economics, dollars_saved_est: saved };
         if (ctx.compression) ctx.compression = attachEconomicsToTrace(ctx.compression, ctx.economics);
       }

@@ -383,13 +383,14 @@ function priceUsd(model, inputTokens, outputTokens) {
   return priceUsage(model, { input_tokens: inputTokens, output_tokens: outputTokens });
 }
 
-/** The most a request can cost: every prompt token written to the provider's cache. */
+/** The most a request can cost: every prompt token at the model's dearest prompt rate. */
 function maxPriceUsd(model, inputTokens, outputTokens) {
-  return priceUsage(model, {
-    input_tokens: inputTokens,
-    cache_write_tokens: inputTokens,
-    output_tokens: outputTokens,
-  });
+  const usage = { input_tokens: inputTokens, output_tokens: outputTokens };
+  return Math.max(
+    priceUsage(model, usage),
+    priceUsage(model, { ...usage, cache_write_tokens: inputTokens }),
+    priceUsage(model, { ...usage, cached_input_tokens: inputTokens })
+  );
 }
 
 function defaultCatalog() {

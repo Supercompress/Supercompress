@@ -142,3 +142,34 @@ describe("compression policy", () => {
     assert.equal(normalizePolicy({}).compress_system, false);
   });
 });
+
+describe("pricing edge cases", () => {
+  const { computeCost } = require("../../packages/control-plane/request-obs");
+  const { maxPriceUsd } = require("../../packages/control-plane");
+  const catalog = defaultCatalog();
+  const cost = (usage, tokensSaved, tokensSavedNew = tokensSaved) =>
+    computeCost({ catalog, requested: "claude-opus-5-5", routed: "claude-opus-5-5", usage, tokensSaved, tokensSavedNew });
+
+  it("keeps the caller's breakpoint where it was inside the instructions", () => {
+    const content = [
+      { type: "text", text: "stable", cache_control: MARK },
+      { type: "text", text: "today is Friday" },
+    ];
+    const { system } = buildAnthropicBody({ normalized: { messages: [{ role: "system", content }, { role: "user", content: "q" }] } }, "claude-opus-5-5");
+    assert.deepEqual(system, content);
+  });
+
+  it("prices saved text as plain input when most of the new text was not cached", () => {
+    assert.equal(cost({ input_tokens: 5000, cache_write_tokens: 1000, output_tokens: 10 }, 10000).saved_compression_usd, 0.04);
+    assert.equal(cost({ input_tokens: 5000, cache_write_tokens: 4990, output_tokens: 10 }, 10000).saved_compression_usd, 0.05);
+  });
+
+  it("prices saved text as a cache read when the whole prompt was one", () => {
+    assert.equal(cost({ input_tokens: 5000, cached_input_tokens: 4998, output_tokens: 10 }, 10000).saved_compression_usd, 0.002);
+  });
+
+  it("maxPriceUsd covers a catalog whose cache-write rate is below its input rate", () => {
+    const model = { input_usd_per_mtok: 2, cache_write_usd_per_mtok: 1, output_usd_per_mtok: 0 };
+    assert.equal(maxPriceUsd(model, 1000, 0), 0.002);
+  });
+});

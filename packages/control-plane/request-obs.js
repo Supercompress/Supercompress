@@ -137,15 +137,20 @@ function baselineModel(requested, catalog, usage, autoName = "auto") {
  */
 function uncompressedUsage(usage, tokensSaved, tokensSavedNew) {
   const saved = Math.max(0, Number(tokensSaved) || 0);
-  const fresh = Math.min(saved, Math.max(0, Number(tokensSavedNew ?? saved) || 0));
   const read = Number(usage.cached_input_tokens) || 0;
   const write = Number(usage.cache_write_tokens) || 0;
+  const uncached = (Number(usage.input_tokens) || 0) - read;
+  // A prompt read whole from the cache was sent before (a retry): nothing in it was new.
+  const resent = read > 0 && uncached <= 16;
+  const fresh = resent ? 0 : Math.min(saved, Math.max(0, Number(tokensSavedNew ?? saved) || 0));
   const seen = read > 0 ? saved - fresh : 0;
   return {
     input_tokens: (Number(usage.input_tokens) || 0) + saved,
     output_tokens: usage.output_tokens,
     cached_input_tokens: read + seen,
-    cache_write_tokens: write > 0 ? write + saved - seen : 0,
+    // New text counts as a cache write only if most of this call's new text was one. With a
+    // caller's own breakpoint the rest is plain input, which is cheaper.
+    cache_write_tokens: write > 0 && write >= uncached - write ? write + saved - seen : write,
   };
 }
 
