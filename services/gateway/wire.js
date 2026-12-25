@@ -324,11 +324,17 @@ function createWiredGateway(options = {}) {
 
   // What compression saved on this call, at the routed model's list prices. Billing uses it to
   // cap the gateway fee when SC_CP_FEE_MODE=savings_cap.
-  /** What the call costs beyond the routed estimate if its whole prompt is a cache write. */
-  function cacheWriteExtraUsd(ctx, modelId) {
+  /** The output limit a model is sent: the caller's, or its own default within the hold. */
+  function outputLimit(ctx, modelId) {
+    if (!ctx.max_tokens_defaulted) return Number(ctx.normalized?.max_tokens) || DEFAULT_OUTPUT_TOKENS;
+    const own = catalog.get?.(modelId)?.default_output_tokens || DEFAULT_OUTPUT_TOKENS;
+    return Math.min(own, ctx.max_tokens_held || own);
+  }
+
+  /** The most a call to this model can cost: the prompt as sent, all of it a cache write. */
+  function worstCaseUsd(ctx, modelId) {
     const entry = catalog.get?.(modelId);
-    const sent = ctx.input_tokens_sent_est || 0;
-    return entry ? maxPriceUsd(entry, sent, 0) - priceUsd(entry, sent, 0) : 0;
+    return entry ? maxPriceUsd(entry, ctx.input_tokens_sent_est || 0, outputLimit(ctx, modelId)) : 0;
   }
 
   function actualCost(ctx, requested) {
@@ -859,24 +865,12 @@ function createWiredGateway(options = {}) {
         return ctx;
       }
 
-      // Post-compress spend gate — abort before provider if routed est exceeds reservation/cap.
+      // Post-compress spend gate: stop before the provider if the call may not fit its cap.
       // The hold can be smaller than asked for (short balance, daily cap), so check it against
       // the cache-write price too: the charge is not capped at the hold.
-      const postUsd =
-        Number(decision.estimated_usd) +
-        (ctx.reservation?.amount_usd != null ? cacheWriteExtraUsd(ctx, decision.model) : 0);
-      const cap =
-        ctx.reservation?.amount_usd != null
-          ? Number(ctx.reservation.amount_usd)
-          : ctx.estimated_max_usd != null
-            ? Number(ctx.estimated_max_usd)
-            : policy.max_usd_per_request;
-      if (
-        Number.isFinite(postUsd) &&
-        cap != null &&
-        Number.isFinite(Number(cap)) &&
-        postUsd > Number(cap) + 1e-9
-      ) {
+      const postUsd = worstCaseUsd(ctx, decision.model);
+      const cap = Number(ctx.reservation?.amount_usd ?? ctx.estimated_max_usd ?? policy.max_usd_per_request ?? Infinity);
+      if (postUsd > cap + 1e-9) {
         ctx.aborted = true;
         ctx.error = shortBalanceError(ctx) || {
           class: "rejected",
@@ -902,7 +896,15 @@ function createWiredGateway(options = {}) {
     },
     async provider(ctx) {
       if (ctx.aborted || ctx.idempotent_replay || ctx._skip_to_finalize) return ctx;
-      const decision = ctx.route_decision;
+      let decision = ctx.route_decision;
+      if (enableRouting && decision?.fallback_chain?.length > 1) {
+        // Leave out fallbacks that may not fit the cap, so a cheaper one after them is tried.
+        const cap = Number(ctx.reservation?.amount_usd ?? policy.max_usd_per_request ?? Infinity);
+        decision = {
+          ...decision,
+          fallback_chain: decision.fallback_chain.filter((id, i) => i === 0 || worstCaseUsd(ctx, id) <= cap + 1e-9),
+        };
+      }
       const maxAttempts =
         enableRouting && decision?.fallback_chain?.length
           ? Math.min(decision.fallback_chain.length, (decision.max_retries ?? 0) + 1)
@@ -915,15 +917,6 @@ function createWiredGateway(options = {}) {
         const step =
           enableRouting && decision ? nextFallback(decision, attempt) : null;
         if (enableRouting && decision && !step) break;
-        // A fallback has to fit the hold as well.
-        if (
-          attempt > 0 &&
-          step &&
-          ctx.reservation?.amount_usd != null &&
-          Number(step.estimated_usd) + cacheWriteExtraUsd(ctx, step.model) > Number(ctx.reservation.amount_usd) + 1e-9
-        ) {
-          break;
-        }
         if (step) {
           ctx.model_routed = step.model;
           ctx.route_decision = step;
@@ -931,8 +924,7 @@ function createWiredGateway(options = {}) {
         if (ctx.max_tokens_defaulted && ctx.normalized) {
           // No client cap: each model gets its own default (16k for reasoning models), never
           // more than the hold was sized for.
-          const own = catalog.get?.(ctx.model_routed)?.default_output_tokens || DEFAULT_OUTPUT_TOKENS;
-          ctx.normalized.max_tokens = Math.min(own, ctx.max_tokens_held || own);
+          ctx.normalized.max_tokens = outputLimit(ctx, ctx.model_routed);
         }
 
         const providerName =
