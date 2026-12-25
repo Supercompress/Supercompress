@@ -58,6 +58,10 @@ test("a key and a session both read the account's own activity, budget and price
     assert.equal(r.body.budget.daily_cap_usd, 25);
     assert.equal(r.body.budget.fee_pct, 10);
     assert.ok(r.body.models.some((m) => m.id === "gpt-6-luna" && m.input_usd_per_mtok > 0));
+    const luna = r.body.models.find((m) => m.id === "gpt-6-luna");
+    assert.ok(luna.cache_write_usd_per_mtok > luna.input_usd_per_mtok);
+    assert.equal(luna.long_context.over_tokens, 272_000);
+    assert.equal(luna.long_context.input_usd_per_mtok, 2 * luna.input_usd_per_mtok);
     assert.match(r.headers["cache-control"], /no-store/);
   }
   assert.equal((await call(handler, { token: "session-bob" })).body.totals.requests, 0);

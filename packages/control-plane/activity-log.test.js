@@ -57,20 +57,52 @@ test("a call finalized twice counts once; a failed call counts as an error and s
 
 test("a charge confirmed later is added to its call and its day", () => {
   const log = createActivityLog();
-  log.record(rec("x", "o", { charged: 0 }));
-  log.charge("o", "x", 0.05);
-  log.charge("o", "missing", 1);
+  const row = log.record(rec("x", "o", { charged: 0 }));
+  log.charge("o", row, 0.05);
+  log.charge("o", null, 1);
   assert.equal(log.query("o").recent[0].charged_usd, 0.05);
   assert.equal(log.query("o").totals.charged_usd, 0.05);
+});
+
+test("a late charge still reaches the totals once its call has left the recent list", async () => {
+  const dir = tmp();
+  const log = createActivityLog({ dir, recent: 2 });
+  const row = log.record(rec("x", "o", { charged: 0 }));
+  for (const id of ["a", "b", "c"]) log.record(rec(id, "o", { charged: 0 }));
+  log.charge("o", row, 0.05);
+  await log.flush();
+  assert.equal(log.query("o").totals.charged_usd, 0.05);
+  assert.equal(createActivityLog({ dir, recent: 2 }).query("o").totals.charged_usd, 0.05);
+});
+
+test("the first call after a crash is not joined to the line the crash cut short", async () => {
+  const dir = tmp();
+  const one = createActivityLog({ dir });
+  one.record(rec("x", "o"));
+  await one.flush();
+  fs.appendFileSync(path.join(dir, fs.readdirSync(dir)[0]), '{"org":"o","row":{"id"');
+  const two = createActivityLog({ dir });
+  two.record(rec("y", "o"));
+  await two.flush();
+  assert.equal(createActivityLog({ dir }).query("o").totals.requests, 2);
+});
+
+test("a gateway that stays up deletes the files past its window", async () => {
+  const dir = tmp();
+  let t = Date.parse("2026-01-01T12:00:00Z");
+  const log = createActivityLog({ dir, now: () => t, days: 3 });
+  for (let i = 0; i < 6; i++, t += 86_400_000) log.record(rec(`r${i}`, "o"));
+  await log.flush();
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["04", "05", "06"].map((d) => `activity-2026-01-${d}.jsonl`));
 });
 
 test("history survives a restart, skips a cut-off line and drops days past the window", async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, "activity-2020-01-01.jsonl"), "{}\n");
   const one = createActivityLog({ dir });
-  one.record(rec("x", "o", { charged: 0 }));
+  const row = one.record(rec("x", "o", { charged: 0 }));
   one.record(rec("y", "o"));
-  one.charge("o", "x", 0.05);
+  one.charge("o", row, 0.05);
   await one.flush();
   const file = fs.readdirSync(dir).find((f) => f !== "activity-2020-01-01.jsonl");
   assert.ok(!fs.existsSync(path.join(dir, "activity-2020-01-01.jsonl")));
