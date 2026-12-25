@@ -120,15 +120,15 @@ const listen = (s) => new Promise((r) => s.listen(0, "127.0.0.1", () => r(s.addr
       "build failed: 1 error in packages/billing");
     const bulk = lines.join("\n");
     const r = await post({ model: "gpt-6-luna", messages: [
-      { role: "user", content: [{ type: "text", text: bulk }] },
-      { role: "assistant", content: "noted" },
       { role: "user", content: "which module failed?" },
+      { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "build", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "c1", content: [{ type: "text", text: bulk }] },
     ] });
     assert.equal(r.status, 200, r.text);
-    const sent = seen.at(-1).body.messages[0].content;
+    const sent = seen.at(-1).body.messages[2].content;
     const sentText = Array.isArray(sent) ? sent.map((p) => p.text).join("") : sent;
     assert.ok(sentText.length < bulk.length, `sent ${sentText.length} vs ${bulk.length}`);
-    assert.equal(seen.at(-1).body.messages[2].content, "which module failed?");
+    assert.equal(seen.at(-1).body.messages[0].content, "which module failed?");
     assert.match(sentText, /settle\.ts:88/, "the error line survives");
     console.log(`   compressed ${bulk.length} -> ${sentText.length} chars`);
   });

@@ -11,7 +11,7 @@
 const crypto = require("crypto");
 const { createPipeline, STAGE_ORDER } = require("./pipeline");
 const { fromChatCompletions, toChatCompletions } = require("./adapters/chat-completions");
-const { createDefaultCompressFn } = require("./compress");
+const { askText, createDefaultCompressFn } = require("./compress");
 const { createProvider } = require("./providers");
 const { splitProviderPrefix } = require("./providers/registry");
 const { catalogFromEnv, policyFromEnv } = require("./catalog-env");
@@ -30,13 +30,15 @@ const {
   nextFallback,
   isRetryableProviderError,
   normalizeCatalog,
+  priceUsage,
   priceUsd,
+  maxPriceUsd,
 } = require("../../packages/control-plane");
 const { computeRouteEconomics, attachEconomicsToTrace } = require("../../packages/control-plane/economics");
 const { classifyRequest } = require("../../packages/control-plane/request-classifier");
 const { createRateLimitStore, rateLimitKey } = require("../../packages/control-plane/rate-limit");
 const { createHealthTracker } = require("../../packages/control-plane/health-tracker");
-const { buildRequestObs, errorCode } = require("../../packages/control-plane/request-obs");
+const { buildRequestObs, computeCost, errorCode } = require("../../packages/control-plane/request-obs");
 
 function loadEnterpriseAdmit() {
   try {
@@ -320,15 +322,29 @@ function createWiredGateway(options = {}) {
     }
   }
 
-  // What compression saved on this call, at the routed model's input list price. Billing uses
-  // it to cap the gateway fee when SC_CP_FEE_MODE=savings_cap.
+  // What compression saved on this call, at the routed model's list prices. Billing uses it to
+  // cap the gateway fee when SC_CP_FEE_MODE=savings_cap.
+  /** What the call costs beyond the routed estimate if its whole prompt is a cache write. */
+  function cacheWriteExtraUsd(ctx, modelId) {
+    const entry = catalog.get?.(modelId);
+    const sent = ctx.input_tokens_sent_est || 0;
+    return entry ? maxPriceUsd(entry, sent, 0) - priceUsd(entry, sent, 0) : 0;
+  }
+
+  function actualCost(ctx, requested) {
+    return computeCost({
+      catalog,
+      requested,
+      routed: ctx.model_routed,
+      usage: ctx.provider_result?.usage || {},
+      tokensSaved: ctx.compress_result?.tokens_saved,
+      tokensSavedNew: ctx.compress_result?.tokens_saved_new,
+    });
+  }
+
+  /** Compression savings only: this also caps the gateway fee. */
   function savedListUsd(ctx) {
-    const saved = Math.max(
-      0,
-      (Number(ctx.compression?.original_tokens) || 0) - (Number(ctx.compression?.retained_tokens) || 0)
-    );
-    const entry = saved > 0 ? catalog.get?.(ctx.model_routed) : null;
-    return entry ? priceUsd(entry, saved, 0) : 0;
+    return Math.max(0, actualCost(ctx, ctx.model_routed).saved_compression_usd || 0);
   }
 
   async function settleHold(ctx, actualUsd) {
@@ -453,7 +469,7 @@ function createWiredGateway(options = {}) {
         // Hold the worst case before compression: the requested model's price, or the most
         // expensive model routing could pick.
         const pool = requestedEntry ? [requestedEntry] : catalog.models;
-        estimated = Math.max(0, ...pool.map((m) => priceUsd(m, ctx.input_tokens_est, outTok)));
+        estimated = Math.max(0, ...pool.map((m) => maxPriceUsd(m, ctx.input_tokens_est, outTok)));
         estimated = Math.max(estimated, 0.000001);
       }
 
@@ -703,7 +719,6 @@ function createWiredGateway(options = {}) {
       ctx.compress_opts = {
         include_system: policy.compress_system === true,
         min_chars: policy.compress_min_chars,
-        max_blocks: policy.compress_max_blocks,
       };
       const t0 = Date.now();
       ctx = (await compressFn(ctx)) || ctx;
@@ -845,7 +860,11 @@ function createWiredGateway(options = {}) {
       }
 
       // Post-compress spend gate — abort before provider if routed est exceeds reservation/cap.
-      const postUsd = Number(decision.estimated_usd);
+      // The hold can be smaller than asked for (short balance, daily cap), so check it against
+      // the cache-write price too: the charge is not capped at the hold.
+      const postUsd =
+        Number(decision.estimated_usd) +
+        (ctx.reservation?.amount_usd != null ? cacheWriteExtraUsd(ctx, decision.model) : 0);
       const cap =
         ctx.reservation?.amount_usd != null
           ? Number(ctx.reservation.amount_usd)
@@ -896,6 +915,15 @@ function createWiredGateway(options = {}) {
         const step =
           enableRouting && decision ? nextFallback(decision, attempt) : null;
         if (enableRouting && decision && !step) break;
+        // A fallback has to fit the hold as well.
+        if (
+          attempt > 0 &&
+          step &&
+          ctx.reservation?.amount_usd != null &&
+          Number(step.estimated_usd) + cacheWriteExtraUsd(ctx, step.model) > Number(ctx.reservation.amount_usd) + 1e-9
+        ) {
+          break;
+        }
         if (step) {
           ctx.model_routed = step.model;
           ctx.route_decision = step;
@@ -1145,7 +1173,7 @@ function createWiredGateway(options = {}) {
       if (actual == null) {
         const entry = catalog.get?.(ctx.model_routed);
         if (entry && (usage.input_tokens || usage.output_tokens)) {
-          actual = priceUsd(entry, usage.input_tokens || 0, usage.output_tokens || 0);
+          actual = priceUsage(entry, usage);
         } else if (entry && outputChars(ctx) > 0) {
           // The provider answered but reported no usage: price what was sent and received.
           // The routed estimate assumes max_tokens of output, thousands of times too much.
@@ -1163,6 +1191,15 @@ function createWiredGateway(options = {}) {
         console.error("[cp] settle failed", ctx.request_id, `list_usd=${actual}`, err?.code || err?.message);
         ctx.billing_error = err?.code || err?.message || "settle_failed";
         actual = undefined; // nothing is known to be charged; a later retry fills it in
+      }
+      // The estimate made before the call priced every saved token as new input. The provider's
+      // report says how much of the prompt was a cheap cache read: use that instead.
+      if (Number(usage.cached_input_tokens) > 0 && ctx.economics) {
+        // Against the model the uncompressed request would have used, which can be a dearer one.
+        const without = ctx.economics.without_compress?.model || ctx.model_routed;
+        const saved = Math.max(0, actualCost(ctx, without).saved_total_usd || 0);
+        ctx.economics = { ...ctx.economics, dollars_saved_est: saved };
+        if (ctx.compression) ctx.compression = attachEconomicsToTrace(ctx.compression, ctx.economics);
       }
       const response = {
         id: `chatcmpl-${ctx.request_id || "x"}`,
@@ -1281,11 +1318,7 @@ function outputChars(ctx) {
 
 function extractAsk(normalized) {
   const msgs = normalized?.messages || [];
-  const lastUser = [...msgs].reverse().find((m) => m.role === "user");
-  const c = lastUser?.content;
-  if (typeof c === "string") return c;
-  if (Array.isArray(c)) return c.filter((p) => p?.type === "text").map((p) => String(p.text || "")).join("\n");
-  return "";
+  return askText(msgs.findLast((m) => m.role === "user"));
 }
 
 function extractContext(normalized) {

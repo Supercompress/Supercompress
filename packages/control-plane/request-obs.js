@@ -8,7 +8,7 @@
  * field is a number, a boolean, a model/provider id, or a code from a fixed vocabulary.
  */
 
-const { priceUsd } = require("./catalog");
+const { priceUsage } = require("./catalog");
 
 const OBS_VERSION = 1;
 
@@ -115,7 +115,7 @@ function catalogModels(catalog) {
  * The model the request would have used without SuperCompress routing:
  * the named model, or for "auto" the most expensive model of the highest tier (the "top model").
  */
-function baselineModel(requested, catalog, inTok, outTok, autoName = "auto") {
+function baselineModel(requested, catalog, usage, autoName = "auto") {
   if (requested && requested !== autoName) {
     const entry = catalogGet(catalog, requested);
     return entry ? { entry, basis: "requested" } : null;
@@ -125,27 +125,50 @@ function baselineModel(requested, catalog, inTok, outTok, autoName = "auto") {
   const topTier = Math.max(...models.map((m) => Number(m.tier) || 0));
   const top = models
     .filter((m) => (Number(m.tier) || 0) === topTier)
-    .sort((a, b) => priceUsd(b, inTok, outTok) - priceUsd(a, inTok, outTok))[0];
+    .sort((a, b) => priceUsage(b, usage) - priceUsage(a, usage))[0];
   return top ? { entry: top, basis: "top_model" } : null;
 }
 
 /**
+ * The usage this call would have had without compression. Text that was already in the
+ * conversation would have been read from the provider's cache if the rest of it was; text new
+ * to this call would have been written or billed as plain input. Pricing every saved token at
+ * the full input rate would count the same saving again on every turn.
+ */
+function uncompressedUsage(usage, tokensSaved, tokensSavedNew) {
+  const saved = Math.max(0, Number(tokensSaved) || 0);
+  const read = Number(usage.cached_input_tokens) || 0;
+  const write = Number(usage.cache_write_tokens) || 0;
+  const uncached = (Number(usage.input_tokens) || 0) - read;
+  // A prompt read whole from the cache was sent before (a retry): nothing in it was new.
+  const resent = read > 0 && uncached <= 16;
+  const fresh = resent ? 0 : Math.min(saved, Math.max(0, Number(tokensSavedNew ?? saved) || 0));
+  const seen = read > 0 ? saved - fresh : 0;
+  return {
+    input_tokens: (Number(usage.input_tokens) || 0) + saved,
+    output_tokens: usage.output_tokens,
+    cached_input_tokens: read + seen,
+    // New text counts as a cache write only if most of this call's new text was one. With a
+    // caller's own breakpoint the rest is plain input, which is cheaper.
+    cache_write_tokens: write > 0 && write >= uncached - write ? write + saved - seen : write,
+  };
+}
+
+/**
  * List price, counterfactual price and savings split.
- *   baseline_usd  = price(baseline model, input before compression, output)
- *   list_usd      = price(routed model, input sent, output)
- *   saved_compression_usd = price(routed, input before compression) - list_usd
- *   saved_routing_usd     = baseline_usd - price(routed, input before compression)
+ *   baseline_usd  = price(baseline model, usage before compression)
+ *   list_usd      = price(routed model, usage reported)
+ *   saved_compression_usd = price(routed, usage before compression) - list_usd
+ *   saved_routing_usd     = baseline_usd - price(routed, usage before compression)
  * Routing savings can be negative (a fallback or "auto" picked a pricier model): kept signed.
  */
-function computeCost({ catalog, requested, routed, inputTokens, outputTokens, tokensSaved, chargedUsd, autoName }) {
-  const inTok = Math.max(0, Number(inputTokens) || 0);
-  const outTok = Math.max(0, Number(outputTokens) || 0);
-  const saved = Math.max(0, Number(tokensSaved) || 0);
+function computeCost({ catalog, requested, routed, usage = {}, tokensSaved, tokensSavedNew, chargedUsd, autoName }) {
+  const before = uncompressedUsage(usage, tokensSaved, tokensSavedNew);
   const routedEntry = catalogGet(catalog, routed);
-  const base = baselineModel(requested, catalog, inTok + saved, outTok, autoName);
-  const list = routedEntry ? priceUsd(routedEntry, inTok, outTok) : null;
-  const routedUncompressed = routedEntry ? priceUsd(routedEntry, inTok + saved, outTok) : null;
-  const baselineUsd = base ? priceUsd(base.entry, inTok + saved, outTok) : null;
+  const base = baselineModel(requested, catalog, before, autoName);
+  const list = routedEntry ? priceUsage(routedEntry, usage) : null;
+  const routedUncompressed = routedEntry ? priceUsage(routedEntry, before) : null;
+  const baselineUsd = base ? priceUsage(base.entry, before) : null;
   const savedCompression = list != null ? round6(routedUncompressed - list) : null;
   const savedRouting = baselineUsd != null && routedUncompressed != null ? round6(baselineUsd - routedUncompressed) : null;
   return {
@@ -252,6 +275,7 @@ function buildRequestObs(ctx = {}, opts = {}) {
         input_tokens: usage ? num(usage.input_tokens) : null,
         output_tokens: usage ? num(usage.output_tokens) : null,
         cached_input_tokens: usage ? num(usage.cached_input_tokens) || 0 : null,
+        cache_write_tokens: usage ? num(usage.cache_write_tokens) || 0 : null,
         usage_estimated: usageEstimated,
         finish_reason: safeToken(pr.finish_reason),
         attempts: attempts.length,
@@ -272,9 +296,9 @@ function buildRequestObs(ctx = {}, opts = {}) {
       catalog: opts.catalog,
       requested,
       routed: ctx.model_routed,
-      inputTokens: usage.input_tokens,
-      outputTokens: usage.output_tokens,
+      usage,
       tokensSaved: compression?.tokens_saved,
+      tokensSavedNew: cr.tokens_saved_new,
       // A client cancel is charged for what it used (wire finalize); other errors are free.
       chargedUsd: err ? (cancelled ? num(ctx.actual_usd) ?? 0 : 0) : ctx.actual_usd,
       autoName,

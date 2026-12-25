@@ -76,47 +76,6 @@ async function* iterateSseData(res, { onDone } = {}) {
   }
 }
 
-/**
- * Collect text deltas from an async iterable of string chunks.
- */
-async function collectText(asyncIterable) {
-  let text = "";
-  for await (const chunk of asyncIterable) {
-    text += chunk;
-  }
-  return text;
-}
-
-/**
- * Incremental SSE consumer for tests / partial buffers.
- * @param {string} chunk
- * @param {{ buf?: string }} [state]
- * @returns {string[]} data payloads (includes "[DONE]" when present)
- */
-function consumeSse(chunk, state = {}) {
-  state.buf = (state.buf || "") + String(chunk || "");
-  const out = [];
-  let idx;
-  while ((idx = state.buf.indexOf("\n\n")) !== -1) {
-    const block = state.buf.slice(0, idx);
-    state.buf = state.buf.slice(idx + 2);
-    for (const rec of parseSseBlock(block)) {
-      out.push(rec.data);
-    }
-  }
-  // Trailing incomplete block without blank line — still emit complete data: lines
-  if (state.buf.includes("data:") && !state.buf.includes("\n\n")) {
-    const maybe = state.buf;
-    if (maybe.endsWith("\n") || /\[DONE\]/.test(maybe)) {
-      for (const rec of parseSseBlock(maybe)) {
-        out.push(rec.data);
-      }
-      state.buf = "";
-    }
-  }
-  return out;
-}
-
 function providerError(message, status, bodyOrCode) {
   const err = new Error(message);
   err.status = status;
@@ -132,7 +91,5 @@ function providerError(message, status, bodyOrCode) {
 module.exports = {
   parseSseBlock,
   iterateSseData,
-  consumeSse,
-  collectText,
   providerError,
 };

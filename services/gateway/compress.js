@@ -2,10 +2,14 @@
 
 /**
  * In-path compress for the gateway.
- * - Never compresses the user ask (query is passed to NK for relevance only).
+ * - Never compresses what the user wrote (the ask is only passed along for relevance).
  * - Emits Compression Trace sizes used by post-compress routing.
- * - Tries Neural Keep when configured; else optional localCompress; else heuristic stub.
+ * - A block compresses the same way on every turn, so the provider's prompt cache keeps
+ *   matching. Cached input costs 2.5-25% of the input price: rewriting a cached message costs
+ *   more than compressing it saves.
  */
+
+const crypto = require("crypto");
 
 const {
   traceFromCompressResult,
@@ -19,133 +23,14 @@ function estimateTokens(text) {
   return Math.max(1, Math.ceil(s.length / 4));
 }
 
-function applyCompressedToMessages(normalized, compressedContext, ask) {
-  const msgs = Array.isArray(normalized?.messages) ? [...normalized.messages] : [];
-  const next = [];
-  let wroteSystem = false;
-  for (const m of msgs) {
-    if (m.role === "system") {
-      if (!wroteSystem) {
-        next.push({ role: "system", content: compressedContext });
-        wroteSystem = true;
-      }
-      // drop extra system blobs — already folded into context
-      continue;
-    }
-    if (m.role === "user") {
-      // Preserve ask text exactly (last user message kept as-is)
-      next.push({ ...m });
-      continue;
-    }
-    next.push({ ...m });
-  }
-  if (!wroteSystem && compressedContext) {
-    next.unshift({ role: "system", content: compressedContext });
-  }
-  // Ensure ask still present
-  if (ask && !next.some((m) => m.role === "user" && m.content === ask)) {
-    const lastUser = [...next].reverse().find((m) => m.role === "user");
-    if (!lastUser) next.push({ role: "user", content: ask });
-  }
-  return { ...normalized, messages: next };
-}
-
-function heuristicCompress(context, ask) {
-  const text = String(context || "");
-  const original = estimateTokens(text);
-  if (!text) {
-    return {
-      compressed_text: "",
-      original_tokens: 0,
-      kept_tokens: 0,
-      tokens_saved: 0,
-      engine: "compiler",
-      strategy: "compiler",
-    };
-  }
-
-  // Line-aware keep: head + ask-overlapping lines + tail. Beats naive 40% slice.
-  // If the blob has no newlines, chunk by words so we can still shrink.
-  let lines = text.split(/\r?\n/);
-  if (lines.length <= 1 && text.length > 120) {
-    const words = text.split(/\s+/);
-    const chunk = [];
-    let buf = [];
-    for (const w of words) {
-      buf.push(w);
-      if (buf.join(" ").length >= 48) {
-        chunk.push(buf.join(" "));
-        buf = [];
-      }
-    }
-    if (buf.length) chunk.push(buf.join(" "));
-    lines = chunk.length ? chunk : lines;
-  }
-  const askTerms = String(ask || "")
-    .toLowerCase()
-    .split(/[^a-z0-9_\-]{2,}/i)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 4)
-    .slice(0, 12);
-
-  const scored = lines.map((line, idx) => {
-    const lower = line.toLowerCase();
-    let score = 0;
-    if (idx < 3) score += 3;
-    if (idx >= lines.length - 3) score += 2;
-    for (const t of askTerms) {
-      if (t && lower.includes(t)) score += 4;
-    }
-    if (/error|exception|fail|root.?cause|fix|todo|must|required/i.test(line)) score += 2;
-    if (line.trim().length === 0) score -= 1;
-    return { line, idx, score };
-  });
-
-  const targetChars = Math.max(
-    80,
-    Math.ceil(text.length * 0.35)
-  );
-  const picked = new Set();
-  // Always keep head/tail anchors
-  for (let i = 0; i < Math.min(2, lines.length); i++) picked.add(i);
-  for (let i = Math.max(0, lines.length - 2); i < lines.length; i++) picked.add(i);
-
-  const byScore = [...scored].sort((a, b) => b.score - a.score || a.idx - b.idx);
-  let chars = [...picked].reduce((s, i) => s + (lines[i]?.length || 0) + 1, 0);
-  for (const row of byScore) {
-    if (picked.has(row.idx)) continue;
-    if (chars >= targetChars && picked.size >= 4) break;
-    if (row.score <= 0 && chars >= targetChars * 0.7) continue;
-    picked.add(row.idx);
-    chars += row.line.length + 1;
-  }
-
-  const ordered = [...picked].sort((a, b) => a - b);
-  const compressed = ordered.map((i) => lines[i]).join("\n");
-  const kept = Math.max(1, estimateTokens(compressed));
-  return {
-    compressed_text: compressed,
-    original_tokens: original,
-    kept_tokens: Math.min(kept, original),
-    tokens_saved: Math.max(0, original - Math.min(kept, original)),
-    engine: "compiler",
-    strategy: "compiler",
-  };
-}
-
 /** Default scope: bulky blocks of at least this many characters (~500 tokens). */
 const DEFAULT_MIN_CHARS = 2000;
-/** At most this many blocks per request, largest first (each is one compress call). */
-const DEFAULT_MAX_BLOCKS = 4;
 /**
  * The local engine runs on the event loop that serves every stream on this machine, and its
- * time grows with input size. Past this many characters per request, blocks go through as is.
+ * time grows with input size. Past this many new characters per request, blocks go through as
+ * is; the next turn picks them up, because blocks already compressed are remembered.
  */
 const MAX_COMPRESS_CHARS = 400_000;
-
-function messageText(m) {
-  return typeof m?.content === "string" ? m.content : null;
-}
 
 /** Text of a block: the whole string content, or one `{type:"text"}` part of an array content. */
 function blockText(messages, b) {
@@ -154,50 +39,82 @@ function blockText(messages, b) {
 }
 
 /**
- * Which messages the gateway may compress. Never the latest user message (the ask) and never
+ * Which messages the gateway may compress, oldest first: tool results and earlier assistant
+ * turns. Never a user message (it is a request, even when it is an old one) and never
  * system/developer instructions unless the policy opts in (compress_system: true), because
- * rewriting instructions changes model behaviour. Tool results and earlier turns are the
- * bulky context compression is for. Array contents (OpenAI content parts) contribute each
- * large text part as its own block; images and other parts are left alone.
+ * rewriting instructions changes model behaviour. Array contents (OpenAI content parts)
+ * contribute each large text part as its own block; images and other parts are left alone.
+ *
+ * Each block carries the ask it is compressed against: the user message it was answering, not
+ * the newest one, so its compressed text does not change when the conversation moves on.
+ * `isNew` marks blocks after the last assistant turn, which no earlier request has sent.
  */
 function eligibleBlocks(messages, opts = {}) {
   const minChars = opts.minChars ?? DEFAULT_MIN_CHARS;
-  const maxBlocks = opts.maxBlocks ?? DEFAULT_MAX_BLOCKS;
-  let lastUser = -1;
-  messages.forEach((m, i) => {
-    if (m.role === "user") lastUser = i;
-  });
+  const firstUser = messages.find((m) => m.role === "user");
+  const lastAssistant = messages.findLastIndex((m) => m.role === "assistant");
+  let ask = askText(firstUser);
   const out = [];
-  messages.forEach((m, i) => {
-    if (i === lastUser) return;
-    const role = m.role;
+  messages.forEach((m, index) => {
+    const { role, content } = m;
+    if (role === "user") {
+      ask = askText(m);
+      return;
+    }
     const ok =
       role === "tool" ||
-      role === "user" ||
       (role === "assistant" && !m.tool_calls) ||
       (opts.includeSystem && (role === "system" || role === "developer"));
     if (!ok) return;
-    const text = messageText(m);
-    if (text != null) {
-      if (text.length >= minChars) out.push({ index: i, length: text.length });
-      return;
+    // The previous request ended before the last assistant turn, so that turn is new as well.
+    const isNew = index >= lastAssistant;
+    if (typeof content === "string") {
+      if (content.length >= minChars) out.push({ index, length: content.length, ask, isNew });
+    } else if (Array.isArray(content)) {
+      content.forEach((p, part) => {
+        if (p?.type === "text" && typeof p.text === "string" && p.text.length >= minChars) {
+          out.push({ index, part, length: p.text.length, ask, isNew });
+        }
+      });
     }
-    if (!Array.isArray(m.content)) return;
-    m.content.forEach((part, p) => {
-      if (part?.type === "text" && typeof part.text === "string" && part.text.length >= minChars) {
-        out.push({ index: i, part: p, length: part.text.length });
-      }
-    });
   });
-  let budget = MAX_COMPRESS_CHARS;
-  return out
-    .sort((a, b) => b.length - a.length)
-    .filter((b) => {
-      if (b.length > budget) return false;
-      budget -= b.length;
-      return true;
-    })
-    .slice(0, maxBlocks);
+  return out;
+}
+
+/** The text of a user message: what a block's relevance is judged against. */
+function askText(m) {
+  if (typeof m?.content === "string") return m.content;
+  if (!Array.isArray(m?.content)) return "";
+  return m.content.filter((p) => p?.type === "text").map((p) => String(p.text || "")).join("\n");
+}
+
+/** Compressed blocks by content, so a resent history costs no engine time. Bounded by size. */
+function createBlockMemo(maxChars = 32_000_000) {
+  const map = new Map();
+  let chars = 0;
+  const size = (v) => (v.compressed_text || "").length + 200;
+  return {
+    get(key) {
+      const v = map.get(key);
+      if (v === undefined) return undefined;
+      map.delete(key);
+      map.set(key, v);
+      return v;
+    },
+    set(key, v) {
+      if (map.has(key)) return;
+      map.set(key, v);
+      chars += size(v);
+      for (const [oldest, old] of map) {
+        if (chars <= maxChars) break;
+        map.delete(oldest);
+        chars -= size(old);
+      }
+    },
+    get size() {
+      return map.size;
+    },
+  };
 }
 
 /**
@@ -205,9 +122,7 @@ function eligibleBlocks(messages, opts = {}) {
  *   neuralKeep?: (context: string, query: string) => Promise<object|null>,
  *   localCompress?: (context: string, query: string) => Promise<object>|object,
  *   preferNeural?: boolean,
- *   heuristicFallback?: boolean,
  *   minChars?: number,
- *   maxBlocks?: number,
  * }} [options]
  */
 // Engine passthrough reasons are fixed identifiers; keep only that shape in traces.
@@ -258,16 +173,15 @@ function createCompressFn(options = {}) {
         /* fall through */
       }
     }
-    if (options.heuristicFallback) return heuristicCompress(context, ask);
     return null;
   }
 
+  const memo = createBlockMemo();
+
   return async function compressCtx(ctx) {
-    const ask = ctx.user_ask || "";
     const messages = Array.isArray(ctx.normalized?.messages) ? ctx.normalized.messages : [];
     const blocks = eligibleBlocks(messages, {
       minChars: ctx.compress_opts?.min_chars ?? options.minChars,
-      maxBlocks: ctx.compress_opts?.max_blocks ?? options.maxBlocks,
       includeSystem: ctx.compress_opts?.include_system === true,
     });
 
@@ -288,17 +202,37 @@ function createCompressFn(options = {}) {
     }));
     let original = 0;
     let kept = 0;
+    let savedNew = 0;
+    let budget = MAX_COMPRESS_CHARS;
     const strategies = new Set();
     const passReasons = [];
     for (const b of blocks) {
       const text = blockText(next, b);
-      const r = await compressText(text, ask);
+      const key = crypto
+        .createHash("sha256")
+        .update(JSON.stringify([ctx.auth?.org_id || null, b.ask, text]))
+        .digest("base64");
+      let r = memo.get(key);
+      if (r === undefined) {
+        if (text.length > budget) {
+          r = { passthrough_reason: "compress_budget" };
+        } else {
+          budget -= text.length;
+          r = await compressText(text, b.ask);
+          // A compressor that was unavailable may answer next time; anything else is final.
+          if (r) memo.set(key, r.compressed_text === text ? { ...r, compressed_text: null } : r);
+        }
+      }
+      // Count both sides the way the rest of the gateway counts prompts: engines have their own
+      // tokenizers, and mixing units overstates what was saved.
       const before = estimateTokens(text);
-      if (r && r.compressed_text && Number(r.kept_tokens) < Number(r.original_tokens)) {
+      const after = r?.compressed_text ? estimateTokens(r.compressed_text) : before;
+      if (after < before) {
         if (b.part == null) next[b.index].content = r.compressed_text;
         else next[b.index].content[b.part].text = r.compressed_text;
-        original += r.original_tokens;
-        kept += Math.min(r.kept_tokens, r.original_tokens);
+        original += before;
+        kept += after;
+        if (b.isNew) savedNew += before - after;
         strategies.add(r.strategy);
       } else {
         original += before;
@@ -319,6 +253,8 @@ function createCompressFn(options = {}) {
       original_tokens: original,
       kept_tokens: kept,
       tokens_saved: Math.max(0, original - kept),
+      // Part of tokens_saved that no earlier request in this conversation already saved.
+      tokens_saved_new: savedNew,
       engine: strategy === "skip" ? "compiler" : strategy,
       strategy,
       blocks: blocks.length,
@@ -388,11 +324,10 @@ function createDefaultCompressFn(options = {}) {
 }
 
 module.exports = {
+  askText,
   eligibleBlocks,
   DEFAULT_MIN_CHARS,
   createCompressFn,
   createDefaultCompressFn,
-  applyCompressedToMessages,
-  heuristicCompress,
   estimateTokens,
 };

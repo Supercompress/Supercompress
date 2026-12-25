@@ -2,15 +2,14 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { createCompressFn, applyCompressedToMessages, eligibleBlocks } = require("./compress");
+const { createCompressFn, eligibleBlocks } = require("./compress");
 
 const BULK = Array.from({ length: 120 }, (_, i) => `line ${i}: build output for module ${i} ok`).join("\n");
 
 describe("gateway compress in-path", () => {
   it("never puts ask on compression trace; keeps user message and system prompt", async () => {
     const compress = createCompressFn({
-      neuralKeep: async () => null,
-      heuristicFallback: true,
+      localCompress: (text) => ({ compressed_text: text.slice(0, 400) }),
     });
     const ask = "what is the secret passphrase?";
     const system = "You are a careful assistant. ".repeat(100);
@@ -56,7 +55,7 @@ describe("gateway compress in-path", () => {
     };
     await compress(ctx);
     assert.equal(ctx.compression.strategy, "neural_keep");
-    assert.equal(ctx.compression.retained_tokens, 10);
+    assert.equal(ctx.compression.retained_tokens, 3);
     assert.equal(ctx.normalized.messages[0].content, "kept bits");
   });
 
@@ -76,7 +75,7 @@ describe("gateway compress in-path", () => {
     assert.equal(ctx.normalized.messages[0].content, BULK);
   });
 
-  it("eligibleBlocks: tool results and earlier turns, never the ask or system by default", () => {
+  it("eligibleBlocks: tool results and assistant turns, never a user message, nor system by default", () => {
     const msgs = [
       { role: "system", content: BULK },
       { role: "user", content: BULK },
@@ -85,8 +84,8 @@ describe("gateway compress in-path", () => {
       { role: "user", content: BULK },
     ];
     assert.deepEqual(
-      eligibleBlocks(msgs).map((b) => b.index).sort(),
-      [1, 2, 3]
+      eligibleBlocks(msgs).map((b) => b.index),
+      [2, 3]
     );
     assert.ok(eligibleBlocks(msgs, { includeSystem: true }).some((b) => b.index === 0));
   });
@@ -97,7 +96,7 @@ describe("gateway compress in-path", () => {
     });
     const image = { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } };
     const original = [
-      { role: "user", content: [{ type: "text", text: "short note" }, { type: "text", text: BULK }, image] },
+      { role: "tool", tool_call_id: "t1", content: [{ type: "text", text: "short note" }, { type: "text", text: BULK }, image] },
       { role: "user", content: [{ type: "text", text: BULK }] },
     ];
     const ctx = { user_ask: "q", normalized: { messages: original } };
@@ -107,20 +106,6 @@ describe("gateway compress in-path", () => {
     assert.deepEqual(first.content, [{ type: "text", text: "short note" }, { type: "text", text: "kept bits" }, image]);
     assert.equal(ask.content[0].text, BULK, "the latest user message is the ask");
     assert.equal(original[0].content[1].text, BULK, "input messages are not mutated");
-  });
-
-  it("applyCompressedToMessages preserves ask", () => {
-    const n = applyCompressedToMessages(
-      {
-        messages: [
-          { role: "system", content: "old" },
-          { role: "user", content: "ask" },
-        ],
-      },
-      "new"
-    );
-    assert.equal(n.messages[0].content, "new");
-    assert.equal(n.messages[1].content, "ask");
   });
 });
 

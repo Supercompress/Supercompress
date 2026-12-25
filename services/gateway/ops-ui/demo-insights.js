@@ -105,8 +105,7 @@ function buildDemoRecords(opts = {}) {
       catalog: allModels,
       requested,
       routed,
-      inputTokens: s.retained,
-      outputTokens: outTok,
+      usage: { input_tokens: s.retained, output_tokens: outTok },
       tokensSaved: s.original - s.retained,
       chargedUsd: econ.with_compress?.estimated_usd ?? 0.01,
     });

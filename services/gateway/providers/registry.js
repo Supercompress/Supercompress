@@ -68,10 +68,6 @@ function isConfigured(name, env = process.env) {
   return Boolean(apiKeyFor(name, env));
 }
 
-function configuredProviders(env = process.env) {
-  return Object.keys(PROVIDERS).filter((name) => isConfigured(name, env));
-}
-
 /**
  * Split an explicit "provider/model" id. Only a known provider name counts as a prefix,
  * so ids that contain slashes for other reasons ("meta-llama/Llama-3.3-70B") pass through.
@@ -116,7 +112,6 @@ module.exports = {
   AZURE_API_VERSION_DEFAULT,
   apiKeyFor,
   isConfigured,
-  configuredProviders,
   splitProviderPrefix,
   providerFromModelId,
   chatUrlFor,

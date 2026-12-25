@@ -247,6 +247,38 @@ describe("launch blockers", () => {
     assert.equal(small.aborted, false);
   });
 
+  it("a partial hold must cover the cache-write price, not just plain input", async () => {
+    const { priceUsd, maxPriceUsd, DEFAULT_CATALOG } = require("../../packages/control-plane/catalog");
+    const model = DEFAULT_CATALOG.find((m) => m.id === "claude-opus-5-5");
+    const messages = [
+      { role: "user", content: "q" },
+      { role: "assistant", content: "a" },
+      { role: "user", content: "word ".repeat(8000) },
+    ];
+    const run = async (balance) => {
+      const f = fakeBilling(balance);
+      let calls = 0;
+      const gw = createWiredGateway({
+        billing: f.billing,
+        enableRouting: true,
+        provider: async (ctx) => {
+          calls++;
+          return okProvider()(ctx);
+        },
+      });
+      const ctx = await gw.handleChatCompletions(body({ model: model.id, messages, max_tokens: 10 }), { org_id: "p", key_id: "k" });
+      return { ctx, calls };
+    };
+    const { ctx: full } = await run(100);
+    const plain = priceUsd(model, full.input_tokens_sent_est, 10);
+    const worst = maxPriceUsd(model, full.input_tokens_sent_est, 10);
+    // Between the two prices, with room for the 10% fee.
+    const { ctx, calls } = await run(((plain + worst) / 2) * 1.1);
+    assert.equal(calls, 0);
+    assert.equal(ctx.error.status, 402);
+    assert.equal((await run(worst * 1.2)).calls, 1);
+  });
+
   it("LAUNCH-2: an upstream failure mid-stream charges nothing (only client cancels pay)", async () => {
     const paid = fakeBilling(5);
     const gw = createWiredGateway({
@@ -509,7 +541,7 @@ describe("launch blockers", () => {
         ],
       },
     });
-    assert.equal(b.system, "be brief");
+    assert.deepEqual(b.system, [{ type: "text", text: "be brief", cache_control: { type: "ephemeral" } }]);
     // Haiku 5.5 rejects non-default sampling, so temperature is dropped; older models get it clamped to 1.
     assert.equal(b.temperature, undefined);
     assert.equal(buildAnthropicBody({ model_routed: "claude-sonnet-4-6", normalized: { temperature: 1.6, messages: [{ role: "user", content: "x" }] } }).temperature, 1);

@@ -127,8 +127,8 @@ describe("request observability record", () => {
     assert.equal(o.provider.ttft_ms, null, "TTFT is a streaming metric");
     assert.equal(typeof o.provider.latency_ms, "number");
     assert.equal(o.provider.finish_reason, "stop");
-    // Cost: sol is $2/$10 per MTok
-    assert.equal(o.cost.list_usd, 0.003);
+    // Cost: sol is $2/$10 per MTok, and $0.10 for the 300 cached input tokens
+    assert.equal(o.cost.list_usd, 0.00243);
     assert.equal(o.cost.baseline_model, "gpt-6.1-sol");
     assert.equal(o.cost.baseline_basis, "requested");
     assert.equal(o.cost.saved_routing_usd, 0, "passthrough saves nothing by routing");
@@ -487,7 +487,8 @@ describe("ops insights and OTel carry the obs fields", () => {
 
   it("computeCost splits savings so routing + compression = baseline - list", () => {
     const cat = defaultCatalog();
-    const c = computeCost({ catalog: cat, requested: "auto", routed: "gpt-6-luna", inputTokens: 1000, outputTokens: 100, tokensSaved: 4000, chargedUsd: 0.0002 });
+    const c = computeCost({ catalog: cat, requested: "auto", routed: "gpt-6-luna", usage: { input_tokens: 1000, output_tokens: 100 }, tokensSaved: 4000, chargedUsd: 0.0002 });
+    assert.ok(c.list_usd > 0);
     assert.equal(c.baseline_basis, "top_model");
     assert.equal(Math.round((c.saved_routing_usd + c.saved_compression_usd) * 1e6) / 1e6, Math.round((c.baseline_usd - c.list_usd) * 1e6) / 1e6);
     assert.equal(c.saved_compression_usd, 0.0004); // 4000 tok * $0.1/MTok
@@ -587,9 +588,8 @@ describe("observability on the Fast engine", () => {
         {
           model: "gpt-6.1-sol",
           messages: [
-            { role: "user", content: "run the job" },
-            { role: "tool", tool_call_id: "c1", content: log },
             { role: "user", content: "Which workers failed and on which shard?" },
+            { role: "tool", tool_call_id: "c1", content: log },
           ],
         },
         AUTH

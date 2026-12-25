@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const { createRateLimitStore, rateLimitKey } = require("./rate-limit");
 const { createHealthTracker } = require("./health-tracker");
 const { selectRoute } = require("./router");
-const { heuristicCompress } = require("../../services/gateway/compress");
 
 describe("rate-limit store", () => {
   it("enforces RPM then recovers after window", () => {
@@ -121,22 +120,5 @@ describe("router strategies", () => {
       },
     });
     assert.equal(d.model, "slow-cheap");
-  });
-});
-
-describe("heuristic keep", () => {
-  it("prefers ask-overlapping lines over naive head slice", () => {
-    const ctx = [
-      "noise pad line one",
-      "noise pad line two",
-      "Root cause: null deref in checkout",
-      "more noise",
-      "unrelated filler text here",
-      "tail note",
-    ].join("\n");
-    const out = heuristicCompress(ctx, "why null deref checkout");
-    assert.match(out.compressed_text, /Root cause/);
-    assert.ok(out.kept_tokens < out.original_tokens);
-    assert.equal(out.strategy, "compiler");
   });
 });

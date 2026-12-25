@@ -10,7 +10,7 @@ const {
 } = require("./compression-trace");
 const { normalizePolicy, evaluateAdmission } = require("./policy");
 const { createReservationStore } = require("./reservation");
-const { summarizeRequests, evaluateAlerts, summarizeEvalComparison } = require("./obs");
+const { summarizeRequests, evaluateAlerts } = require("./obs");
 const {
   selectRoute,
   nextFallback,
@@ -21,13 +21,11 @@ const {
   normalizeCatalog,
   defaultCatalog,
 } = require("./router");
-const { DEFAULT_CATALOG, STUB_MODEL, priceUsd } = require("./catalog");
+const { DEFAULT_CATALOG, STUB_MODEL, priceUsage, priceUsd, maxPriceUsd } = require("./catalog");
 const { createMemoryDurableStore, assertDurableStore } = require("./durable-store");
 const {
   createDurableLedgerStore,
   createDurableReservationStore,
-  assertLedgerStore,
-  assertReservationStore,
 } = require("./durable");
 const { createPostgresDurableStore, SCHEMA_SQL } = require("./pg-store");
 const { createPostgresLedgerStore, LEDGER_SCHEMA_SQL } = require("./pg-ledger");
@@ -58,8 +56,6 @@ module.exports = {
   assertDurableStore,
   createDurableLedgerStore,
   createDurableReservationStore,
-  assertLedgerStore,
-  assertReservationStore,
   createPostgresDurableStore,
   SCHEMA_SQL,
   createPostgresLedgerStore,
@@ -68,7 +64,6 @@ module.exports = {
   withDirLock,
   summarizeRequests,
   evaluateAlerts,
-  summarizeEvalComparison,
   computeRouteEconomics,
   attachEconomicsToTrace,
   recordToOtelSpan,
@@ -94,5 +89,7 @@ module.exports = {
   defaultCatalog,
   DEFAULT_CATALOG,
   STUB_MODEL,
+  priceUsage,
   priceUsd,
+  maxPriceUsd,
 };
