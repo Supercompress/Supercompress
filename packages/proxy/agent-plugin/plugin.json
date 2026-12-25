@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "supercompress",
   "version": "0.5.40",
-  "description": "SuperCompress v2 — hosted ~400M Neural Keep for coding agents. MCP + hooks. Hosted MCP supports OAuth 2.1 sign-in (PKCE); plugin no-key setup is next.",
+  "description": "Compress logs, diffs and tool output against the current question. Keeps the original lines that answer it. Sign in with OAuth, no API key needed.",
   "homepage": "https://www.supercompress.dev",
   "license": "MIT"
 }

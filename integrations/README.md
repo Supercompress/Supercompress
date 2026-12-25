@@ -1,6 +1,6 @@
-# SuperCompress API Plugin Integrations
+# SuperCompress integrations
 
-Ready-to-use integration plugins for popular AI frameworks. These let you drop prompt compression into your existing LLM pipeline in minutes — reducing token costs by 64% with zero code changes to your application logic.
+Example wrappers that compress long context before it reaches the model. Copy the file for your framework into your project.
 
 ## Coding-agent marketplaces
 
@@ -36,22 +36,8 @@ npm install supercompress-proxy  # Node.js
 
 See each integration file for usage examples.
 
-## How It Works
+## How it works
 
-All integrations follow the same pattern:
+Each wrapper finds the long context in the messages, sends it to SuperCompress with the latest question, and passes the lines that answer it to the model. The response comes back as normal.
 
-1. **Intercept** the messages/context before they reach the LLM
-2. **Compress** using SuperCompress's learned policy (CPU, ~60ms)
-3. **Forward** the compressed context to the LLM
-4. **Return** the LLM response as normal
-
-No changes to your downstream logic — just wrap your client and save 64% on token costs.
-
-## Architecture
-
-```
-Your App → SuperCompress Plugin → Compressed Context → LLM (OpenAI, Claude, etc.)
-                                    ↓
-                          64% less context
-                          24/24 benchmark evidence-retention passes (B5)
-```
+Original lines are kept word for word. When nothing can be dropped safely, the text is passed through unchanged. See [how compression works](https://www.supercompress.dev/docs/architecture).

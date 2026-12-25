@@ -223,7 +223,7 @@ app.post("/api/chat", sc.handler, async (req, res) => {
       "Authorization": `Bearer ${process.env.OPENAI_API_KEY}`,
     },
     body: JSON.stringify({
-      model: "gpt-4o",
+      model: "gpt-6-luna",
       messages: req.body.messages,
     }),
   });

@@ -15,7 +15,7 @@ Usage:
     client = SuperCompressAnthropic(api_key="sk-ant-...")
 
     response = client.messages.create(
-        model="claude-sonnet-4-20250514",
+        model="claude-sonnet-5-5",
         max_tokens=1024,
         system="You are a helpful assistant.",
         messages=[
@@ -28,7 +28,7 @@ Usage:
     # Asynchronous client
     async_client = AsyncSuperCompressAnthropic(api_key="sk-ant-...")
     response = await async_client.messages.create(
-        model="claude-sonnet-4-20250514",
+        model="claude-sonnet-5-5",
         max_tokens=1024,
         messages=[...],
     )
