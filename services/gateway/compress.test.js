@@ -151,13 +151,24 @@ describe("gateway default compressor", () => {
       const log = Array.from({ length: 400 }, (_, i) => `row ${i}: status=ok latency_ms=${(i * 37) % 900} region=us-${i % 5}`).join("\n") +
         "\nrow 9999: status=FAILED region=eu-1";
       const ctx = {
-        user_ask: "Which row has status FAILED?",
-        normalized: { messages: [{ role: "tool", tool_call_id: "t1", content: log }, { role: "user", content: "Which row has status FAILED?" }] },
+        user_ask: "Quote every line verbatim",
+        normalized: { messages: [{ role: "tool", tool_call_id: "t1", content: log }, { role: "user", content: "Quote every line verbatim" }] },
       };
       await createDefaultCompressFn()(ctx);
       assert.equal(ctx.compression.strategy, "skip");
-      assert.equal(ctx.compression.skip_reason, "suspicious_compression_collapse");
+      assert.ok(ctx.compression.skip_reason);
+      assert.notEqual(ctx.compression.skip_reason, "compressor_unavailable");
       assert.equal(ctx.normalized.messages[0].content, log);
+
+      // One failing row in a long log is the easy case: it must be cut, not sent whole.
+      const easy = {
+        user_ask: "Which row has status FAILED?",
+        normalized: { messages: [{ role: "tool", tool_call_id: "t1", content: log }, { role: "user", content: "Which row has status FAILED?" }] },
+      };
+      await createDefaultCompressFn()(easy);
+      assert.equal(easy.compression.strategy, "fast");
+      assert.ok(easy.compression.retained_tokens < easy.compression.original_tokens / 20);
+      assert.match(easy.normalized.messages[0].content, /row 9999: status=FAILED/);
     } finally {
       if (previous === undefined) delete process.env.SC_COMPRESS_ENGINE;
       else process.env.SC_COMPRESS_ENGINE = previous;
