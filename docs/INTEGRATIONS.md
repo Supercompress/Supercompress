@@ -80,7 +80,7 @@ See `examples/integrations/openai_wrapper.py`:
 
 ```python
 messages = compress_messages(messages, budget_ratio=0.35)
-response = client.chat.completions.create(model="gpt-4o-mini", messages=messages)
+response = client.chat.completions.create(model="gpt-6-luna", messages=messages)
 ```
 
 Only **non-system** context is compressed; the latest user turn stays intact.

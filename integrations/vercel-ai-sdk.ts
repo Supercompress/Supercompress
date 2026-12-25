@@ -17,7 +17,7 @@
  *   const client = new SuperCompressAI({ budgetRatio: 0.35 });
  *
  *   const { text } = await client.generateText({
- *     model: openai("gpt-4o"),
+ *     model: openai("gpt-6-luna"),
  *     messages: [
  *       { role: "system", content: "You are a helpful assistant." },
  *       { role: "user", content: longContext },
@@ -235,7 +235,7 @@ export async function POST(req: Request) {
   const { messages } = await req.json();
 
   const result = await sc.streamText({
-    model: openai("gpt-4o"),
+    model: openai("gpt-6-luna"),
     messages,
   });
 

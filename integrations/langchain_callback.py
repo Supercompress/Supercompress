@@ -16,8 +16,7 @@ Usage:
     manager = CallbackManager([callback])
 
     llm = ChatOpenAI(
-        model="gpt-4o",
-        temperature=0,
+        model="gpt-6-luna",
         callback_manager=manager,
     )
 
