@@ -4,7 +4,9 @@
  * compress-engine — Preprocessors are structural only (no keyword eviction). Language detection expanded.
  *         Keep/drop is ML/compiler/neural-driven. See web/docs/compress-engine.html.
  */
-(function (global) {
+// Math is a parameter on purpose: the API runs this file in a vm context, where every
+// global lookup goes through a slow interceptor. The scorer reads Math per element.
+(function (global, Math) {
   "use strict";
 
   const SEM = { CODE: 0, COMMENT: 1, CHAT: 2, BOILERPLATE: 3 };
@@ -756,17 +758,35 @@
     }
     return false;
   }
+  // One compress call asks about the same document many times. Remember the last
+  // document's lines and per-entity line counts instead of rescanning it each time.
+  let corpusMemo = { text: null, lines: [], lowerLines: null, df: new Map() };
+  function corpusStats(text) {
+    if (corpusMemo.text !== text) {
+      corpusMemo = { text, lines: text.split("\n"), lowerLines: null, df: new Map() };
+    }
+    return corpusMemo;
+  }
+  function entityLineCount(stats, entity) {
+    let df = stats.df.get(entity);
+    if (df !== undefined) return df;
+    if (!stats.lowerLines) stats.lowerLines = stats.lines.map((line) => line.toLowerCase());
+    const { lines, lowerLines } = stats;
+    const lower = entity.toLowerCase();
+    df = 0;
+    for (let i = 0; i < lines.length; i++) {
+      if (lowerLines[i].includes(lower) || lines[i].includes(entity)) df += 1;
+    }
+    stats.df.set(entity, df);
+    return df;
+  }
   function distinctiveEntitiesInCorpus(entities, corpusText) {
-    const lines = String(corpusText || "").split("\n");
-    const n = Math.max(lines.length, 1);
+    const stats = corpusStats(String(corpusText || ""));
+    const n = Math.max(stats.lines.length, 1);
     return (entities || []).filter((e) => {
       if (/[0-9_./:-]/.test(e) || e.length >= 10) return true;
       const proper = /^[A-Z][a-zA-Z]{3,}/.test(e);
-      let df = 0;
-      const lower = e.toLowerCase();
-      for (const line of lines) {
-        if (line.includes(e) || line.toLowerCase().includes(lower)) df += 1;
-      }
+      const df = entityLineCount(stats, e);
       if (df === 0) return false;
       // Proper names stay relevant across multi-hop dumps unless ubiquitous.
       if (proper) return df <= Math.max(10, Math.ceil(n * 0.4));
@@ -1060,8 +1080,9 @@
     return feats;
   }
 
+  const GELU_SCALE = Math.sqrt(2 / Math.PI);
   function gelu(x) {
-    return 0.5 * x * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x * x * x)));
+    return 0.5 * x * (1 + Math.tanh(GELU_SCALE * (x + 0.044715 * x * x * x)));
   }
 
   function layerNormRow(x, weight, bias, dim) {
@@ -1071,8 +1092,9 @@
     let var_ = 0;
     for (let i = 0; i < dim; i++) var_ += (x[i] - mean) ** 2;
     var_ /= dim;
+    const std = Math.sqrt(var_ + 1e-5);
     const out = new Float32Array(dim);
-    for (let i = 0; i < dim; i++) out[i] = ((x[i] - mean) / Math.sqrt(var_ + 1e-5)) * weight[i] + bias[i];
+    for (let i = 0; i < dim; i++) out[i] = ((x[i] - mean) / std) * weight[i] + bias[i];
     return out;
   }
 
@@ -1605,11 +1627,13 @@
     const entities = distinctiveEntitiesInCorpus(extractQuestionEntities(q), original);
     const requiredEntities = entities.filter((e) => original.includes(e));
     const entityHits = requiredEntities.filter((e) => compressed.includes(e)).length;
-    const terms = questionTerms(q).filter((t) => original.toLowerCase().includes(t.toLowerCase()));
+    const lowerOriginal = original.toLowerCase();
+    const lowerCompressed = compressed.toLowerCase();
+    const terms = questionTerms(q).filter((t) => lowerOriginal.includes(t.toLowerCase()));
     // Prefer distinctive terms for recall (common terms appear in distractors).
     const distinctiveTerms = distinctiveEntitiesInCorpus(terms, original);
     const termPool = distinctiveTerms.length ? distinctiveTerms : terms;
-    const termHits = termPool.filter((t) => compressed.toLowerCase().includes(t.toLowerCase())).length;
+    const termHits = termPool.filter((t) => lowerCompressed.includes(t.toLowerCase())).length;
     const entityRecall = requiredEntities.length ? entityHits / requiredEntities.length : 1;
     const termRecall = termPool.length ? termHits / termPool.length : 1;
     const importantKeptPct = importantTotal ? importantKept / importantTotal : 1;
@@ -4328,4 +4352,4 @@ Answer the question: ${query}`;
     const leading = line.length - stripped.length;
     return Math.min(leading / 40.0, 1.0);
   }
-})(typeof window !== "undefined" ? window : globalThis);
+})(typeof window !== "undefined" ? window : globalThis, Math);

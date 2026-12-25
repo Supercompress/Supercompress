@@ -34,7 +34,13 @@ function createPipeline(stageFns = {}) {
     // Individual stages no-op when ctx.aborted (except ledger+finalize).
     for (const name of STAGE_ORDER) {
       ctx.stages_executed.push(name);
-      ctx = (await stageFns[name](ctx)) || ctx;
+      try {
+        ctx = (await stageFns[name](ctx)) || ctx;
+      } catch (err) {
+        // Give the caller the state to clean up (holds, ledger row).
+        if (err && typeof err === "object") err.pipeline_ctx = ctx;
+        throw err;
+      }
     }
     return ctx;
   }
@@ -42,22 +48,7 @@ function createPipeline(stageFns = {}) {
   return { run, STAGE_ORDER: [...STAGE_ORDER] };
 }
 
-function stubStages(overrides = {}) {
-  const stubs = {};
-  for (const name of STAGE_ORDER) {
-    stubs[name] =
-      overrides[name] ||
-      (async (ctx) => {
-        ctx.stubbed = ctx.stubbed || [];
-        ctx.stubbed.push(name);
-        return ctx;
-      });
-  }
-  return stubs;
-}
-
 module.exports = {
   STAGE_ORDER,
   createPipeline,
-  stubStages,
 };

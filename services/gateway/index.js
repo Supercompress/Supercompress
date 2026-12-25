@@ -1,6 +1,6 @@
 "use strict";
 
-const { createPipeline, stubStages, STAGE_ORDER } = require("./pipeline");
+const { createPipeline, STAGE_ORDER } = require("./pipeline");
 const { fromChatCompletions, toChatCompletions } = require("./adapters/chat-completions");
 const { createWiredGateway } = require("./wire");
 const { createCompressFn, createDefaultCompressFn } = require("./compress");
@@ -24,7 +24,6 @@ function isGatewayEnabled() {
 module.exports = {
   STAGE_ORDER,
   createPipeline,
-  stubStages,
   fromChatCompletions,
   toChatCompletions,
   createWiredGateway,

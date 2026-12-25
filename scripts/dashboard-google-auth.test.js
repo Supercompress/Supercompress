@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, "../web/assets/js/dashboard-
 const start = source.indexOf('  $("btn-google").addEventListener("click", async () => {');
 const end = source.indexOf('  $("auth-form").addEventListener', start);
 
-function browserHarness(popup, redirect) {
+function browserHarness(popup, redirect, authDomain = "www.supercompress.dev") {
   let click;
   const errors = [];
   const oauth = { state: "state-preserved", code_challenge: "pkce-preserved" };
@@ -16,6 +16,7 @@ function browserHarness(popup, redirect) {
   const button = { disabled: false, addEventListener(event, handler) { click = handler; } };
   const context = vm.createContext({
     auth: {}, provider: {}, $: () => button,
+    cfg: { authDomain }, window: { location: { host: "www.supercompress.dev" } },
     setError: (error) => errors.push(error),
     oauthAuthorizeFromUrl: () => oauth,
     stashOauthAuthorize: (value) => stashed.push(value),
@@ -38,6 +39,21 @@ test("Google fallback failure performs only one redirect and restores the button
   assert.equal(harness.button.disabled, false);
   assert.equal(harness.errors.at(-1), error.message);
   assert(harness.stashed.every((value) => value === harness.oauth));
+});
+
+test("Cross-origin authDomain surfaces the popup error instead of a silent redirect loop", async () => {
+  for (const code of ["auth/popup-blocked", "auth/network-request-failed", "auth/internal-error"]) {
+    let redirects = 0;
+    const harness = browserHarness(
+      async () => { throw Object.assign(new Error(code), { code }); },
+      async () => { redirects += 1; },
+      "supercompress.firebaseapp.com"
+    );
+    await harness.click();
+    assert.equal(redirects, 0);
+    assert.equal(harness.errors.at(-1), code);
+    assert.equal(harness.button.disabled, false);
+  }
 });
 
 test("Closing Google popup does not force a redirect", async () => {

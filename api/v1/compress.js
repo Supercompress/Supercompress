@@ -8,7 +8,7 @@ const { enforceRateLimits } = require("../_lib/rate-limit-durable");
 const { bearerToken } = require("../_lib/auth");
 const { KEY_PREFIX } = require("../_lib/keys");
 const { authenticateKey, recordUsage } = require("../_lib/firebase-key-store");
-const { compress, compressAdaptive, compressCCR, storeCcrBlocks, wrapCompressedForCache } = require("../_lib/engine");
+const { compress, compressAdaptive, compressCCR, storeCcrBlocks, wrapCompressedForCache, fastEngineEnabled } = require("../_lib/engine");
 const { enforceCompressionSafety } = require("../_lib/compression-safety");
 const { attachCompressionQuota } = require("../_lib/compression-quota");
 const {
@@ -90,6 +90,54 @@ async function enforceUsageLimit(owner) {
   };
 
   const throwFreePaywall = (tokensUsedThisPeriod) => {
+    const proPlan = require("../_lib/pro-plan");
+    if (proPlan.requiresProTrial(claims)) {
+      // New account after the paywall: no free allowance, no "you're paused" email.
+      const err = new Error(
+        `PAYWALL: Start your 7-day free trial of SuperCompress Pro to compress. ${upgradeUrl}`
+      );
+      err.status = 402;
+      err.code = "free_quota_exhausted";
+      err.paywall = true;
+      err.payload = {
+        ok: false,
+        paywall: true,
+        code: "free_quota_exhausted",
+        reason: "trial_required",
+        title: "Start your 7-day free trial",
+        detail: "SuperCompress Pro includes 100M compressed tokens a month. Free for 7 days, then it renews monthly. Cancel anytime in Billing.",
+        tokens_used: tokensUsedThisPeriod,
+        free_tokens: 0,
+        price: "$10/mo after trial",
+        cta: "Start free trial",
+        upgrade_url: upgradeUrl,
+        action: "open_billing",
+      };
+      throw err;
+    }
+    if (proPlan.isProActive(claims)) {
+      const err = new Error(
+        `PAYWALL: Pro's included tokens are used for this month. Add credits to keep compressing at $0.10 per 1M. ${upgradeUrl}`
+      );
+      err.status = 402;
+      err.code = "free_quota_exhausted";
+      err.paywall = true;
+      err.payload = {
+        ok: false,
+        paywall: true,
+        code: "free_quota_exhausted",
+        reason: "pro_included_used",
+        title: "Pro tokens used for this month",
+        detail: "Add prepaid credits to keep compressing at $0.10 per 1M tokens.",
+        tokens_used: tokensUsedThisPeriod,
+        free_tokens: freeCap,
+        price: "$0.10 / 1M tokens",
+        cta: "Add credits",
+        upgrade_url: upgradeUrl,
+        action: "open_billing",
+      };
+      throw err;
+    }
     notifyIfPowerUser(tokensUsedThisPeriod);
     try {
       // Once-per-month "you're paused, add credits" email — the power-user
@@ -434,7 +482,12 @@ module.exports = async (req, res) => {
       await (ccr
         ? compressCCR(context, query)
         : dumpMode
-          ? { ...compress(context, query, DUMP_KEEP_RATIO), mode: "dump" }
+          // No task to anchor on. Fast keeps every line that matters (errors, failures,
+          // summaries) and only drops passing-test/log/progress noise, or passes through.
+          // The legacy dump compiler cuts to a fixed ratio and can drop the failing line.
+          ? (fastEngineEnabled()
+            ? compressAdaptive(context, "")
+            : { ...compress(context, query, DUMP_KEEP_RATIO), mode: "dump" })
           : compressAdaptive(context, query))
     );
     const latencyMs = Math.max(0, Date.now() - compressStarted);

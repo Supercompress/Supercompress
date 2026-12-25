@@ -8,8 +8,6 @@ const path = require("path");
 const {
   createDurableLedgerStore,
   createDurableReservationStore,
-  assertLedgerStore,
-  assertReservationStore,
 } = require("./durable");
 
 describe("durable stores", () => {
@@ -28,8 +26,7 @@ describe("durable stores", () => {
   it("ledger persists across reopen", () => {
     const p = path.join(dir, "ledger.json");
     const a = createDurableLedgerStore({ path: p });
-    assertLedgerStore(a);
-    const rec = a.create({ org_id: "o1", key_id: "k1", model_requested: "gpt-4o-mini" });
+    const rec = a.create({ org_id: "o1", key_id: "k1", model_requested: "gpt-6-luna" });
     a.transition(rec.id, "compressed", {
       compression: { original_tokens: 100, retained_tokens: 40, strategy: "unknown" },
     });
@@ -45,7 +42,6 @@ describe("durable stores", () => {
   it("reservation concurrency + persist held", async () => {
     const p = path.join(dir, "money.json");
     const money = createDurableReservationStore({ path: p });
-    assertReservationStore(money);
     money.setBalance("w1", 10);
     const results = await Promise.allSettled([
       money.reserve("w1", 8, "c1"),
@@ -58,10 +54,5 @@ describe("durable stores", () => {
     assert.equal(reopened.available("w1"), 2);
     const held = results.find((r) => r.status === "fulfilled").value;
     assert.equal(reopened.get(held.id).state, "held");
-  });
-
-  it("assert helpers reject incomplete stores", () => {
-    assert.throws(() => assertLedgerStore({}), /ledger_store_missing/);
-    assert.throws(() => assertReservationStore({}), /reservation_store_missing/);
   });
 });

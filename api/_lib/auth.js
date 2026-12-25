@@ -125,6 +125,16 @@ function assertTokenProject(decoded) {
   }
 }
 
+/** Rejections that mean "sign in again"; anything else is an outage, not a bad session. */
+const SESSION_REJECTED = new Set([
+  "auth/argument-error",
+  "auth/invalid-id-token",
+  "auth/id-token-expired",
+  "auth/id-token-revoked",
+  "auth/user-disabled",
+  "auth/user-not-found",
+]);
+
 async function verifyUser(req) {
   if (isProductionRuntime() && isTruthyEnv("SC_AUTH_DEV")) {
     const err = new Error("Auth misconfigured");
@@ -154,7 +164,9 @@ async function verifyUser(req) {
 
   if (initFirebaseAdmin()) {
     try {
-      const decoded = await admin.auth().verifyIdToken(token);
+      // checkRevoked: a password change/reset revokes older sessions immediately
+      // instead of leaving their ID tokens valid for up to an hour.
+      const decoded = await admin.auth().verifyIdToken(token, true);
       assertTokenProject(decoded);
       return {
         uid: decoded.uid,
@@ -162,6 +174,18 @@ async function verifyUser(req) {
       };
     } catch (err) {
       if (err && err.status === 401) throw err;
+      const code = String(err?.code || "");
+      if (code === "auth/id-token-revoked") {
+        const e = new Error("Session ended because the account password or sign-in changed. Log in again.");
+        e.status = 401;
+        throw e;
+      }
+      if (code && !SESSION_REJECTED.has(code)) {
+        console.warn("verifyUser: auth lookup failed:", code);
+        const e = new Error("Sign-in check is temporarily unavailable. Retry.");
+        e.status = 503;
+        throw e;
+      }
       const e = new Error("Invalid or expired Firebase token");
       e.status = 401;
       throw e;
