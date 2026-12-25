@@ -108,35 +108,7 @@ function evaluateAlerts(summary, opts = {}) {
   return alerts;
 }
 
-/**
- * Compact summary for eval harness aggregates (Phase 6 seat B).
- * Does not invent public marketing numbers — internal comparison only.
- */
-function summarizeEvalComparison(input = {}) {
-  const aggregates = input.aggregates || {};
-  const comparison = input.comparison || {};
-  const paths = Object.keys(aggregates);
-  return {
-    task_metrics: input.task_count != null ? Number(input.task_count) : null,
-    paths,
-    spend_per_successful_task: Object.fromEntries(
-      paths.map((p) => [p, aggregates[p]?.spend_per_successful_task ?? null])
-    ),
-    success_rate: Object.fromEntries(paths.map((p) => [p, aggregates[p]?.success_rate ?? null])),
-    quality_avg: Object.fromEntries(paths.map((p) => [p, aggregates[p]?.quality_avg ?? null])),
-    dollars_avoided_est: Object.fromEntries(
-      paths.map((p) => [p, aggregates[p]?.dollars_avoided_est ?? null])
-    ),
-    gateway_vs_direct: comparison.gateway_vs_direct || null,
-    notes: comparison.notes || [],
-    // Optional harden fields when harness passes them through
-    both_success_cheaper_rate: comparison.gateway_vs_direct?.both_success_cheaper_rate ?? null,
-    lose_quality_tasks: Array.isArray(input.lose_quality_tasks) ? input.lose_quality_tasks : null,
-  };
-}
-
 module.exports = {
   summarizeRequests,
   evaluateAlerts,
-  summarizeEvalComparison,
 };

@@ -335,32 +335,8 @@ function createDurableReservationStore(options = {}) {
   };
 }
 
-function assertLedgerStore(store) {
-  for (const m of ["create", "transition", "finalize", "get", "list"]) {
-    if (typeof store?.[m] !== "function") {
-      const err = new Error(`ledger_store_missing:${m}`);
-      err.code = "ledger_store_missing";
-      throw err;
-    }
-  }
-  return true;
-}
-
-function assertReservationStore(store) {
-  for (const m of ["reserve", "reconcile", "release", "get", "available", "setBalance"]) {
-    if (typeof store?.[m] !== "function") {
-      const err = new Error(`reservation_store_missing:${m}`);
-      err.code = "reservation_store_missing";
-      throw err;
-    }
-  }
-  return true;
-}
-
 module.exports = {
   createDurableLedgerStore,
   createDurableReservationStore,
-  assertLedgerStore,
-  assertReservationStore,
   atomicWriteJson,
 };

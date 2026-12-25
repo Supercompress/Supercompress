@@ -6,7 +6,6 @@ const { describe, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   createPipeline,
-  stubStages,
   STAGE_ORDER,
   fromChatCompletions,
   toChatCompletions,
@@ -24,7 +23,7 @@ const TOOL_LOG = Array.from({ length: 80 }, (_, i) =>
 
 describe("gateway pipeline order", () => {
   it("executes stages in contract order", async () => {
-    const pipe = createPipeline(stubStages());
+    const pipe = createPipeline(Object.fromEntries(STAGE_ORDER.map((name) => [name, async (ctx) => ctx])));
     const ctx = await pipe.run({});
     assert.deepEqual(ctx.stages_executed, STAGE_ORDER);
   });

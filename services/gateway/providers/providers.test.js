@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { createOpenAIProvider, buildOpenAIBody } = require("./openai");
 const { createAnthropicProvider, buildAnthropicBody } = require("./anthropic");
 const { createProvider, anthropicMessagesUrl } = require("./index");
-const { consumeSse } = require("./sse");
+const { parseSseBlock } = require("./sse");
 const { normalizeCatalog, defaultCatalog } = require("../../../packages/control-plane");
 
 function mockFetchSequence(handlers) {
@@ -57,8 +57,7 @@ function sseResponse(events, status = 200) {
 
 describe("sse helper", () => {
   it("parses data lines", () => {
-    const state = {};
-    const parts = consumeSse('data: {"a":1}\n\ndata: [DONE]\n\n', state);
+    const parts = parseSseBlock('data: {"a":1}\n\ndata: [DONE]\n\n').map((r) => r.data);
     assert.equal(parts[0], '{"a":1}');
     assert.equal(parts[1], "[DONE]");
   });

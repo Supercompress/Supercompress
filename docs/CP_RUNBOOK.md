@@ -17,8 +17,8 @@ Model spend comes out of the account's prepaid SuperCompress credit balance, the
    free accounts cannot spend on models.
 2. Each account has a daily gateway spend cap: `SC_CP_DAILY_CAP_USD` (default $25), or the
    per-account `sc_cp_daily_cap_usd` claim. Today's spend is the `sc_cp_day` claim.
-3. After the response, the actual cost (catalog price × reported usage, long-context rates
-   above the threshold) plus the gateway fee (`SC_CP_FEE_PCT`, default 10%) is charged, never
+3. After the response, the actual cost (catalog price × reported usage, with cache reads, cache
+   writes and long-context prompts at their own rates) plus the gateway fee (`SC_CP_FEE_PCT`, default 10%) is charged, never
    more than the remaining balance. Holds reserve list price plus the fee.
 4. The new-customer bonus (`sc_first_pay_bonus_usd`) covers compression only: the gateway can
    spend only the balance above it. A balance that is all bonus gets 402 `credits_required`. Failures before
@@ -26,6 +26,29 @@ Model spend comes out of the account's prepaid SuperCompress credit balance, the
 
 Holds and the idempotency replay cache are in-process: run **one machine**. Scaling out needs
 a shared hold store first.
+
+## Prompt caching
+
+Agents resend their whole history on every call, and providers charge 2.5-25% of the input price
+for the part they have cached. Rewriting any earlier message loses that discount for everything
+after it, so the gateway keeps the prompt prefix byte-identical between calls:
+
+- A tool result is compressed once, against the user message it was answering, and the result is
+  reused. It is not recompressed for a later question; if a dropped line matters later, the agent
+  has to run the tool again.
+- User messages are never compressed, including old ones.
+- At most 400,000 new characters are compressed per request. The rest is sent as is and picked up
+  on the next call, which costs one cache miss.
+- Anthropic caches only when asked: follow-up calls cache the whole prompt, an agent's first call
+  caches its instructions, one-off prompts are not cached. A caller's own `cache_control`
+  breakpoints replace these (5-minute lifetime).
+
+Cache reads and writes are charged at the catalog's `cached_input_usd_per_mtok` and
+`cache_write_usd_per_mtok`, and returned in `usage.prompt_tokens_details`. Set both when adding a
+model whose provider bills them; without them cached tokens are charged as plain input.
+
+`node scripts/bench_gateway_cost/run.js` prices one simulated agent session against calling the
+provider directly. `prompt-cache.test.js` fails if the gateway stops being cheaper.
 
 ## Idempotency keys
 
@@ -113,6 +136,11 @@ Secrets (`flyctl secrets import -a supercompress-gateway`; names only, never pas
    lives in the launch site (`supercompress-vibrant-local`: `content.json`, `llms.txt`,
    `llms-full.txt`, `ai-search.json`), not in this repo's `web/`, which never mentions the gateway.
    Its `launch.sh go` runs steps 3–7 and stops before moving www if the live smoke fails.
+
+9. Once `/v1/compress` answers with mode `fast`, nothing calls Neural Keep. Its machine
+   (`sc-neural-keep`, 4 shared CPUs, 8 GB, always on) is the largest compute cost, so stop it:
+   `flyctl scale count 0 -a sc-neural-keep`. Scale it back to 1 before setting
+   `SC_COMPRESS_ENGINE=legacy` again.
 
 ## Watching it
 

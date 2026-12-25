@@ -48,22 +48,7 @@ function createPipeline(stageFns = {}) {
   return { run, STAGE_ORDER: [...STAGE_ORDER] };
 }
 
-function stubStages(overrides = {}) {
-  const stubs = {};
-  for (const name of STAGE_ORDER) {
-    stubs[name] =
-      overrides[name] ||
-      (async (ctx) => {
-        ctx.stubbed = ctx.stubbed || [];
-        ctx.stubbed.push(name);
-        return ctx;
-      });
-  }
-  return stubs;
-}
-
 module.exports = {
   STAGE_ORDER,
   createPipeline,
-  stubStages,
 };
