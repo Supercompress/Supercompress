@@ -12,7 +12,7 @@ const { writeOpenAiSse } = require("./http");
 const { iterateSseData } = require("./providers/sse");
 const { upstreamHttpError } = require("./providers/upstream");
 const { buildAnthropicBody } = require("./providers/anthropic");
-const { eligibleBlocks } = require("./compress");
+const { createCompressFn } = require("./compress");
 const { createCreditBilling, dailyCapUsd } = require("../../api/_lib/cp-billing");
 const { httpStatusFor } = require("../../packages/control-plane/request-obs");
 const { createServer } = require("../api/server");
@@ -394,9 +394,14 @@ describe("providers", () => {
 });
 
 describe("shared machine", () => {
-  it("bounds how much text one request may compress on the event loop", () => {
-    const messages = [300_000, 300_000, 50_000].map((n) => ({ role: "tool", content: "x".repeat(n) }));
-    assert.deepEqual(eligibleBlocks([...messages, { role: "user", content: "q" }]).map((b) => b.length), [300_000, 50_000]);
+  it("bounds how much new text one request may compress, and finishes on the next turn", async () => {
+    const seen = [];
+    const compress = createCompressFn({ localCompress: (t) => { seen.push(t.length); return { compressed_text: "kept" }; } });
+    const messages = [{ role: "user", content: "q" }, ...[300_000, 300_001, 50_000].map((n) => ({ role: "tool", content: "x".repeat(n) }))];
+    const run = async () => (await compress({ normalized: { messages } })).normalized.messages.slice(1).map((m) => m.content.length);
+    assert.deepEqual(await run(), [4, 300_001, 4]);
+    assert.deepEqual(await run(), [4, 4, 4]);
+    assert.deepEqual(seen, [300_000, 50_000, 300_001], "a block is compressed once");
   });
 
   it("does not wait for a large body from a caller with no API key", async () => {

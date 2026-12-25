@@ -17,6 +17,8 @@ function normalizePolicy(raw = {}) {
   return {
     version: Number(raw.version) === 1 || raw.version == null ? 1 : Number(raw.version),
     compress_default: raw.compress_default !== false,
+    compress_system: parseFlag(raw.compress_system) === true,
+    compress_min_chars: raw.compress_min_chars != null ? Number(raw.compress_min_chars) : undefined,
     max_usd_per_request:
       raw.max_usd_per_request != null ? Number(raw.max_usd_per_request) : undefined,
     max_usd_per_day: raw.max_usd_per_day != null ? Number(raw.max_usd_per_day) : undefined,

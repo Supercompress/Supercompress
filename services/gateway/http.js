@@ -6,6 +6,7 @@
  */
 
 const { createWiredGateway } = require("./wire");
+const { toChatUsage } = require("./adapters/chat-completions");
 const { flags, createStoreFromEnv } = require("../../packages/control-plane");
 
 function isGatewayEnabled() {
@@ -141,13 +142,9 @@ async function writeOpenAiSse(res, ctx) {
     const saved = ctx.idempotent_replay ? ctx.openai?.usage : null;
     let usage = null;
     if (u && ctx.provider_result?.usage_reported !== false && (u.input_tokens != null || u.output_tokens != null)) {
-      const prompt = Number(u.input_tokens) || 0;
-      const completion = Number(u.output_tokens) || 0;
-      usage = { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+      usage = toChatUsage(u);
     } else if (saved && (saved.prompt_tokens != null || saved.completion_tokens != null)) {
-      const prompt = Number(saved.prompt_tokens) || 0;
-      const completion = Number(saved.completion_tokens) || 0;
-      usage = { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+      usage = saved;
     }
     send({ id, object: "chat.completion.chunk", created, model, choices: [], usage });
   }

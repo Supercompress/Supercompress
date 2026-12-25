@@ -127,8 +127,8 @@ describe("request observability record", () => {
     assert.equal(o.provider.ttft_ms, null, "TTFT is a streaming metric");
     assert.equal(typeof o.provider.latency_ms, "number");
     assert.equal(o.provider.finish_reason, "stop");
-    // Cost: sol is $2/$10 per MTok
-    assert.equal(o.cost.list_usd, 0.003);
+    // Cost: sol is $2/$10 per MTok, and $0.10 for the 300 cached input tokens
+    assert.equal(o.cost.list_usd, 0.00243);
     assert.equal(o.cost.baseline_model, "gpt-6.1-sol");
     assert.equal(o.cost.baseline_basis, "requested");
     assert.equal(o.cost.saved_routing_usd, 0, "passthrough saves nothing by routing");
@@ -587,9 +587,8 @@ describe("observability on the Fast engine", () => {
         {
           model: "gpt-6.1-sol",
           messages: [
-            { role: "user", content: "run the job" },
-            { role: "tool", tool_call_id: "c1", content: log },
             { role: "user", content: "Which workers failed and on which shard?" },
+            { role: "tool", tool_call_id: "c1", content: log },
           ],
         },
         AUTH

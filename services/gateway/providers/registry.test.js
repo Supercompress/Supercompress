@@ -111,7 +111,7 @@ describe("createProvider across providers", () => {
 describe("catalog from env", () => {
   it("keeps the default catalog when no extra provider is configured", () => {
     const ids = catalogFromEnv({}).map((m) => m.id);
-    assert.deepEqual(ids.sort(), ["claude-fable-5-1", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra"]);
+    assert.deepEqual(ids.sort(), ["claude-fable-5-1", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"]);
   });
 
   it("drops default models whose provider has no key once any provider is configured", () => {

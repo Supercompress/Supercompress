@@ -509,7 +509,7 @@ describe("launch blockers", () => {
         ],
       },
     });
-    assert.equal(b.system, "be brief");
+    assert.deepEqual(b.system, [{ type: "text", text: "be brief", cache_control: { type: "ephemeral" } }]);
     // Haiku 5.5 rejects non-default sampling, so temperature is dropped; older models get it clamped to 1.
     assert.equal(b.temperature, undefined);
     assert.equal(buildAnthropicBody({ model_routed: "claude-sonnet-4-6", normalized: { temperature: 1.6, messages: [{ role: "user", content: "x" }] } }).temperature, 1);

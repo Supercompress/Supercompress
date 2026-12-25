@@ -24,6 +24,7 @@ const PASSTHROUGH_PARAMS = [
   "parallel_tool_calls",
   "user",
   "reasoning_effort",
+  "prompt_cache_key",
 ];
 
 /** Keep the full OpenAI message shape: content parts, tool calls and tool results. */
@@ -75,6 +76,22 @@ function fromChatCompletions(body = {}, meta = {}) {
   };
 }
 
+/** Normalized usage → the OpenAI `usage` object, cache counts included when there are any. */
+function toChatUsage(usage = {}) {
+  const prompt = Number(usage.input_tokens) || 0;
+  const completion = Number(usage.output_tokens) || 0;
+  const read = Number(usage.cached_input_tokens) || 0;
+  const write = Number(usage.cache_write_tokens) || 0;
+  return {
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: prompt + completion,
+    ...(read || write
+      ? { prompt_tokens_details: { cached_tokens: read, ...(write ? { cache_write_tokens: write } : {}) } }
+      : {}),
+  };
+}
+
 function toChatCompletions(normalizedResponse = {}) {
   const output = normalizedResponse.output;
   let content = "";
@@ -103,15 +120,8 @@ function toChatCompletions(normalizedResponse = {}) {
         finish_reason: normalizedResponse.finish_reason || (toolCalls ? "tool_calls" : "stop"),
       },
     ],
-    usage: {
-      prompt_tokens: usage.input_tokens ?? 0,
-      completion_tokens: usage.output_tokens ?? 0,
-      total_tokens: (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0),
-    },
+    usage: toChatUsage(usage),
   };
-  if (usage.cached_input_tokens) {
-    resp.usage.prompt_tokens_details = { cached_tokens: usage.cached_input_tokens };
-  }
   if (normalizedResponse.compression) {
     resp.sc_compression_trace = normalizedResponse.compression;
   }
@@ -128,5 +138,6 @@ module.exports = {
   PASSTHROUGH_PARAMS,
   normalizeMessage,
   fromChatCompletions,
+  toChatUsage,
   toChatCompletions,
 };

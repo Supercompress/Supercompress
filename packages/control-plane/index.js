@@ -21,7 +21,7 @@ const {
   normalizeCatalog,
   defaultCatalog,
 } = require("./router");
-const { DEFAULT_CATALOG, STUB_MODEL, priceUsd } = require("./catalog");
+const { DEFAULT_CATALOG, STUB_MODEL, priceUsage, priceUsd, maxPriceUsd } = require("./catalog");
 const { createMemoryDurableStore, assertDurableStore } = require("./durable-store");
 const {
   createDurableLedgerStore,
@@ -94,5 +94,7 @@ module.exports = {
   defaultCatalog,
   DEFAULT_CATALOG,
   STUB_MODEL,
+  priceUsage,
   priceUsd,
+  maxPriceUsd,
 };

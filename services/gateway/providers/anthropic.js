@@ -27,6 +27,30 @@ function mapStopReason(reason) {
   return STOP_REASON[reason] || "stop";
 }
 
+const EPHEMERAL = { type: "ephemeral" };
+
+/** A caller's own cache breakpoint, the shape OpenRouter and Anthropic clients send. */
+function cacheMark(part) {
+  const mark = part?.cache_control;
+  if (mark?.type !== "ephemeral") return {};
+  // The 1-hour cache is written at 2x input, a rate the catalog does not carry: use 5 minutes.
+  return { cache_control: EPHEMERAL };
+}
+
+/**
+ * Prompt caching is opt-in on Anthropic. A follow-up request resends everything before it, so
+ * cache the whole prompt then; the first request of an agent (it has tools) caches only the
+ * instructions other sessions share. A one-off prompt is never read again and a cache write
+ * costs 1.25x, so it gets no breakpoint. Breakpoints the caller set are used as they are.
+ */
+function addCaching(body, { callerMarks }) {
+  if (callerMarks > 0) return;
+  const followUp = body.messages.some((m) => m.role === "assistant");
+  if (!followUp && !body.tools) return;
+  if (body.system) body.system = [{ type: "text", text: body.system, cache_control: EPHEMERAL }];
+  if (followUp) body.cache_control = EPHEMERAL;
+}
+
 /** OpenAI content (string or parts) → Anthropic content blocks. */
 function toAnthropicBlocks(content) {
   if (content == null) return [];
@@ -37,15 +61,15 @@ function toAnthropicBlocks(content) {
     if (!part) continue;
     if (part.type === "text") {
       // Anthropic rejects empty text blocks; OpenAI accepts them.
-      if (part.text) blocks.push({ type: "text", text: String(part.text) });
+      if (part.text) blocks.push({ type: "text", text: String(part.text), ...cacheMark(part) });
     }
     else if (part.type === "image_url") {
       const url = String(part.image_url?.url || part.image_url || "");
       const m = /^data:([^;]+);base64,(.*)$/s.exec(url);
       blocks.push(
         m
-          ? { type: "image", source: { type: "base64", media_type: m[1], data: m[2] } }
-          : { type: "image", source: { type: "url", url } }
+          ? { type: "image", source: { type: "base64", media_type: m[1], data: m[2] }, ...cacheMark(part) }
+          : { type: "image", source: { type: "url", url }, ...cacheMark(part) }
       );
     } else blocks.push({ type: "text", text: JSON.stringify(part) });
   }
@@ -82,6 +106,9 @@ function buildAnthropicBody(ctx, upstreamModel) {
   const n = ctx.normalized || {};
   const systemParts = [];
   const messages = [];
+  const marked = (content) => (Array.isArray(content) ? content.filter((p) => cacheMark(p).cache_control).length : 0);
+  let callerMarks = 0;
+  let systemMarked = false;
   const push = (role, blocks) => {
     if (!blocks.length) return;
     const last = messages[messages.length - 1];
@@ -93,9 +120,12 @@ function buildAnthropicBody(ctx, upstreamModel) {
     if (role === "system" || role === "developer") {
       const t = textOf(m.content);
       if (t) systemParts.push(t);
+      if (t && marked(m.content)) systemMarked = true;
       continue;
     }
     if (role === "tool") {
+      const mark = marked(m.content) ? { cache_control: EPHEMERAL } : {};
+      if (mark.cache_control) callerMarks++;
       push("user", [
         {
           type: "tool_result",
@@ -103,12 +133,14 @@ function buildAnthropicBody(ctx, upstreamModel) {
           // Keep images in tool results (screenshots); text-only results stay a plain string.
           content:
             Array.isArray(m.content) && m.content.some((p) => p?.type === "image_url")
-              ? toAnthropicBlocks(m.content)
+              ? toAnthropicBlocks(m.content).map(({ cache_control: _mark, ...block }) => block)
               : textOf(m.content),
+          ...mark,
         },
       ]);
       continue;
     }
+    callerMarks += marked(m.content);
     if (role === "assistant") {
       const blocks = toAnthropicBlocks(m.content);
       for (const tc of m.tool_calls || []) {
@@ -138,7 +170,10 @@ function buildAnthropicBody(ctx, upstreamModel) {
     max_tokens: n.max_tokens != null ? Number(n.max_tokens) : 4096,
     stream: n.stream === true,
   };
-  if (systemParts.length) body.system = systemParts.join("\n\n");
+  if (systemParts.length) {
+    const text = systemParts.join("\n\n");
+    body.system = systemMarked ? [{ type: "text", text, cache_control: EPHEMERAL }] : text;
+  }
   const p = n.params || {};
   // Claude 4.7 and later reject temperature/top_p/top_k (400), so they are dropped there.
   // Older models take temperature 0-1 (OpenAI allows 0-2).
@@ -169,6 +204,7 @@ function buildAnthropicBody(ctx, upstreamModel) {
       body.tool_choice = { type: "auto", disable_parallel_tool_use: true };
     }
   }
+  addCaching(body, { callerMarks: callerMarks + (systemMarked ? 1 : 0) });
   return body;
 }
 
@@ -199,6 +235,7 @@ function mapUsage(u = {}) {
     input_tokens: (Number(u.input_tokens) || 0) + cacheRead + cacheWrite,
     output_tokens: Number(u.output_tokens) || 0,
     ...(cacheRead ? { cached_input_tokens: cacheRead } : {}),
+    ...(cacheWrite ? { cache_write_tokens: cacheWrite } : {}),
   };
 }
 

@@ -10,6 +10,16 @@ function wantsMaxCompletionTokens(model) {
   return /^(o[0-9]|gpt-[56])/i.test(String(model || ""));
 }
 
+/** `cache_control` is Anthropic's (OpenRouter forwards it); OpenAI rejects unknown part fields. */
+function withoutCacheMarks(content, providerName) {
+  if (providerName === "openrouter" || !Array.isArray(content) || !content.some((p) => p?.cache_control)) return content;
+  return content.map((p) => {
+    if (!p?.cache_control) return p;
+    const { cache_control: _mark, ...part } = p;
+    return part;
+  });
+}
+
 function buildOpenAIBody(ctx, upstreamModel, providerName = "openai") {
   const n = ctx.normalized || {};
   const model = upstreamModel || ctx.model_routed || n.model;
@@ -17,7 +27,7 @@ function buildOpenAIBody(ctx, upstreamModel, providerName = "openai") {
     model,
     // Full message shape: tool_calls, tool_call_id, name and content parts pass through.
     messages: (n.messages || []).map((m) => {
-      const out = { role: m.role, content: m.content };
+      const out = { role: m.role, content: withoutCacheMarks(m.content, providerName) };
       if (m.name != null) out.name = m.name;
       if (m.tool_calls) out.tool_calls = m.tool_calls;
       if (m.tool_call_id != null) out.tool_call_id = m.tool_call_id;
@@ -25,7 +35,10 @@ function buildOpenAIBody(ctx, upstreamModel, providerName = "openai") {
     }),
     stream: n.stream === true,
   };
-  for (const [k, v] of Object.entries(n.params || {})) body[k] = v;
+  for (const [k, v] of Object.entries(n.params || {})) {
+    if (k === "prompt_cache_key" && providerName !== "openai" && providerName !== "azure") continue;
+    body[k] = v;
+  }
   if (n.max_tokens != null) {
     const field =
       providerName === "openai" || providerName === "azure"
@@ -54,11 +67,14 @@ function extractContent(json) {
 
 function mapUsage(u) {
   if (!u) return null;
-  const cached = u.prompt_tokens_details?.cached_tokens;
+  // DeepSeek reports cache hits at the top level.
+  const cached = u.prompt_tokens_details?.cached_tokens ?? u.prompt_cache_hit_tokens;
+  const written = u.prompt_tokens_details?.cache_write_tokens;
   return {
     input_tokens: u.prompt_tokens ?? u.input_tokens ?? 0,
     output_tokens: u.completion_tokens ?? u.output_tokens ?? 0,
     ...(cached ? { cached_input_tokens: cached } : {}),
+    ...(written ? { cache_write_tokens: written } : {}),
   };
 }
 
