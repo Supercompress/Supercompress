@@ -216,6 +216,7 @@ if (require.main === module) {
         // this process: finish both before it goes.
         await server.settled();
         await require("../../api/_lib/cp-billing").processCreditBilling().drain().catch(() => {});
+        await require("../gateway/http").getProcessActivity().flush();
       }
       process.exit(0);
     });

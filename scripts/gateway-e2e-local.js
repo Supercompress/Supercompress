@@ -148,6 +148,19 @@ const listen = (s) => new Promise((r) => s.listen(0, "127.0.0.1", () => r(s.addr
     const r = await post({ model: "gpt-4o-mini", messages: [{ role: "user", content: "hi" }] });
     assert.ok([400, 422].includes(r.status), `${r.status} ${r.text}`);
   });
+  await check("activity shows this account's calls, without their content", async () => {
+    const r = await fetch(`${base}/v1/activity?limit=5`, { headers: { authorization: "Bearer sc_live_test" } });
+    const text = await r.text();
+    assert.equal(r.status, 200, text);
+    const a = JSON.parse(text);
+    assert.ok(a.totals.requests >= 8, `${a.totals.requests} requests`);
+    assert.equal(a.recent.length, 5);
+    assert.ok(a.totals.tokens_saved > 0);
+    assert.ok(a.recent.some((c) => c.mode === "auto" && c.model));
+    assert.doesNotMatch(text, /commit message|only fails on CI|settle\.ts/);
+    assert.equal((await fetch(`${base}/v1/activity`)).status, 401);
+    assert.equal((await fetch(`${base}/v1/limits`, { method: "PATCH", headers: { authorization: "Bearer sc_live_test" }, body: "{}" })).status, 403);
+  });
   for (const r of results) console.log(r.join("  "));
   process.exit(results.some((r) => r[0] === "FAIL") ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

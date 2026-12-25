@@ -48,10 +48,17 @@ function billingErr(code, message, status) {
   return err;
 }
 
+// Unset (null or "") is not zero: Number() would turn it into a cap of $0.
+const capOf = (raw) => (raw == null || raw === "" || !(Number(raw) >= 0) ? null : Number(raw));
+
+/** The cap we allow: an operator's per-account override, else the deployment default. */
+function maxDailyCapUsd(claims, env = process.env) {
+  return capOf(claims?.sc_cp_daily_cap_usd) ?? capOf(env.SC_CP_DAILY_CAP_USD) ?? DEFAULT_DAILY_CAP_USD;
+}
+
+/** The cap in force. An account can set its own lower one (sc_cp_cap), never a higher one. */
 function dailyCapUsd(claims, env = process.env) {
-  // Unset (null or "") is not zero: Number() would turn it into a cap of $0.
-  const cap = (raw) => (raw == null || raw === "" || !(Number(raw) >= 0) ? null : Number(raw));
-  return cap(claims?.sc_cp_daily_cap_usd) ?? cap(env.SC_CP_DAILY_CAP_USD) ?? DEFAULT_DAILY_CAP_USD;
+  return Math.min(capOf(claims?.sc_cp_cap) ?? Infinity, maxDailyCapUsd(claims, env));
 }
 
 /** Gateway fee as a fraction (0.10 = 10%). SC_CP_FEE_PCT=0 turns it off; capped at 100%. */
@@ -303,7 +310,7 @@ function createCreditBilling(deps = {}) {
     if (!holds.get(id)?.settling) holds.delete(id);
   }
 
-  return { hold, settle, release, drain, outstanding, _holds: holds };
+  return { hold, settle, release, drain, outstanding, claims: getClaims, patch: patchClaims, _holds: holds };
 }
 
 let _billing = null;
@@ -316,6 +323,7 @@ module.exports = {
   createCreditBilling,
   processCreditBilling,
   dailyCapUsd,
+  maxDailyCapUsd,
   daySpendUsd,
   gatewayFeeRate,
   gatewayFeeMode,

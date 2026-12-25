@@ -24,6 +24,7 @@ function buildMatchers() {
   const chatCompletions = load("api/v1/chat-completions.js");
   const ops = load("api/v1/ops.js");
   const models = load("api/v1/models.js");
+  const activity = load("api/v1/activity.js");
   const key = load("api/key.js");
   const retrieve = load("api/retrieve.js");
   const billingWebhook = load("api/billing-webhook.js");
@@ -59,6 +60,8 @@ function buildMatchers() {
     ["/api/v1/chat/completions", { handler: chatCompletions, maxBodyBytes: 16 * 1024 * 1024, bearerFirst: true }],
     ["/v1/models", { handler: models }],
     ["/api/v1/models", { handler: models }],
+    ["/v1/activity", { handler: activity }],
+    ["/v1/limits", { handler: activity.limits }],
 
     ["/api/v1/ops", { handler: ops }],
     ["/v1/ops/insights", { handler: ops }],
@@ -133,7 +136,7 @@ function getMatchers() {
  * SC_API_SURFACE=gateway (fly.gateway.toml) serves only the control-plane gateway; every
  * other path 404s there. Unset or "api": the full API.
  */
-const GATEWAY_SURFACE_PATHS = /^\/(?:api\/)?(?:v1\/chat\/completions|v1\/chat-completions|v1\/models(?:\/.+)?|v1\/ops(?:\/insights|\/otel)?|health)$/;
+const GATEWAY_SURFACE_PATHS = /^\/(?:api\/)?(?:v1\/chat\/completions|v1\/chat-completions|v1\/models(?:\/.+)?|v1\/activity|v1\/limits|v1\/ops(?:\/insights|\/otel)?|health)$/;
 
 function onSurface(clean) {
   if (process.env.SC_API_SURFACE !== "gateway") return true;
