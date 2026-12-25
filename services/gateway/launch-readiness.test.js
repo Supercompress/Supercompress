@@ -279,30 +279,52 @@ describe("launch blockers", () => {
     assert.equal((await run(worst * 1.2)).calls, 1);
   });
 
-  it("a fallback too dear for the cap is skipped and a cheaper one after it is tried", async () => {
-    const model = (id, input) => ({
+  describe("fallbacks and the spend cap", () => {
+    const model = (id, input, extra = {}) => ({
       id, provider: "openai", tier: 2, max_context_tokens: 200000,
-      input_usd_per_mtok: input, cache_write_usd_per_mtok: input * 1.25, output_usd_per_mtok: 1,
+      input_usd_per_mtok: input, cache_write_usd_per_mtok: input * 1.25, output_usd_per_mtok: 1, ...extra,
     });
-    // At 10k tokens: 0.02 plain; mid passes the router at 0.024 but could cost 0.03.
-    const catalog = [model("first", 2), model("mid", 2.4), model("cheap", 1)];
-    const tried = [];
-    const gw = createWiredGateway({
-      catalog,
-      enableRouting: true,
-      enforceReserve: false,
-      policy: { max_usd_per_request: 0.0262, routing: { fallbacks: ["mid", "cheap"], max_retries: 1 } },
-      provider: async (ctx) => {
-        tried.push(ctx.model_routed);
-        if (ctx.model_routed === "first") throw Object.assign(new Error("busy"), { status: 503 });
-        return okProvider()(ctx);
-      },
+    const run = async (catalog, cap, request = {}) => {
+      const tried = [];
+      const gw = createWiredGateway({
+        catalog,
+        enableRouting: true,
+        enforceReserve: false,
+        policy: { max_usd_per_request: cap, routing: { fallbacks: catalog.slice(1).map((m) => m.id), max_retries: 1 } },
+        provider: async (ctx) => {
+          tried.push(ctx.model_routed);
+          if (ctx.model_routed === "first") throw Object.assign(new Error("busy"), { status: 503 });
+          return okProvider()(ctx);
+        },
+      });
+      const req = body({ model: "first", messages: [{ role: "user", content: "x".repeat(40000) }], max_tokens: 10, ...request });
+      if (req.max_tokens == null) delete req.max_tokens;
+      await gw.handleChatCompletions(req, { org_id: "f", key_id: "k" });
+      return tried;
+    };
+
+    // At 10k tokens "mid" is 0.024 as plain input, which the router accepts, and 0.03 as a cache write.
+    it("skips one that may not fit and tries the cheaper one after it", async () => {
+      assert.deepEqual(await run([model("first", 2), model("mid", 2.4), model("cheap", 1)], 0.0262), ["first", "cheap"]);
     });
-    const ctx = await gw.handleChatCompletions(
-      body({ model: "first", messages: [{ role: "user", content: "x".repeat(40000) }], max_tokens: 10 }),
-      { org_id: "f", key_id: "k" }
-    );
-    assert.deepEqual(tried, ["first", "cheap"], ctx.error?.message);
+
+    it("tries a dearer one that fits the request cap when nothing is held", async () => {
+      assert.deepEqual(await run([model("first", 2), model("mid", 2.4)], 0.04), ["first", "mid"]);
+    });
+
+    it("prices each one with its own default output limit", async () => {
+      const catalog = [model("first", 2, { default_output_tokens: 16384 }), model("mid", 2.4, { default_output_tokens: 4096 })];
+      assert.deepEqual(await run(catalog, 0.0415, { max_tokens: null }), ["first", "mid"]);
+    });
+
+    it("does not reject a tiny request over rounding", async () => {
+      const gw = createWiredGateway({ enableRouting: true, enforceReserve: false, provider: okProvider() });
+      const ctx = await gw.handleChatCompletions(
+        body({ model: "gpt-6-luna", messages: [{ role: "user", content: "hi" }], max_tokens: 1 }),
+        { org_id: "t", key_id: "k" }
+      );
+      assert.equal(ctx.aborted, false, ctx.error?.message);
+    });
   });
 
   it("LAUNCH-2: an upstream failure mid-stream charges nothing (only client cancels pay)", async () => {
