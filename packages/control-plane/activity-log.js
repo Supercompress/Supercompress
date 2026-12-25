@@ -94,6 +94,7 @@ function createActivityLog(opts = {}) {
   let dir = opts.dir ? path.resolve(String(opts.dir)) : null;
   let writes = Promise.resolve();
   let warned = false;
+  let prunedFor = "";
 
   const oldestDay = () => dayOf(new Date(now() - (days - 1) * DAY_MS).toISOString());
 
@@ -153,8 +154,21 @@ function createActivityLog(opts = {}) {
     dir = null;
   }
 
+  /** Delete the files past the window: on start, and once each new day a gateway stays up. */
+  async function prune(oldest) {
+    for (const f of await fs.promises.readdir(dir)) {
+      if (FILE.test(f) && FILE.exec(f)[1] < oldest) await fs.promises.unlink(path.join(dir, f));
+    }
+  }
+
   function append(entry) {
     if (!dir) return;
+    const today = dayOf(new Date(now()).toISOString());
+    if (today !== prunedFor) {
+      prunedFor = today;
+      const oldest = oldestDay();
+      writes = writes.then(() => dir && prune(oldest)).catch((err) => failed("cleanup", err));
+    }
     const file = path.join(dir, `activity-${dayOf(entry.at)}.jsonl`);
     const line = `${JSON.stringify(entry)}\n`; // now: a later charge changes the row in place
     writes = writes.then(() => dir && fs.promises.appendFile(file, line)).catch((err) => failed("write", err));
@@ -166,12 +180,15 @@ function createActivityLog(opts = {}) {
       fs.accessSync(dir, fs.constants.W_OK);
       const files = fs.readdirSync(dir).filter((f) => FILE.test(f)).sort();
       for (const f of files) {
-        const day = FILE.exec(f)[1];
-        if (day < oldestDay()) {
-          fs.unlinkSync(path.join(dir, f));
+        const file = path.join(dir, f);
+        if (FILE.exec(f)[1] < oldestDay()) {
+          fs.unlinkSync(file);
           continue;
         }
-        for (const line of fs.readFileSync(path.join(dir, f), "utf8").split("\n")) {
+        const text = fs.readFileSync(file, "utf8");
+        // End a line cut short by a crash, or the next row would be joined to it and lost too.
+        if (text && !text.endsWith("\n")) fs.appendFileSync(file, "\n");
+        for (const line of text.split("\n")) {
           if (!line) continue;
           let e;
           try {
@@ -199,10 +216,10 @@ function createActivityLog(opts = {}) {
     return row;
   }
 
-  function charge(org, id, usd) {
-    const row = accounts.get(org)?.recent.find((r) => r.id === id);
+  /** `row` is what record() returned: by now it may have left the account's recent calls. */
+  function charge(org, row, usd) {
     if (!row || !(n(usd) > 0)) return;
-    const c = { id, model: row.model, usd: n(usd) };
+    const c = { id: row.id, model: row.model, usd: n(usd) };
     applyCharge(org, { ...c, at: row.at });
     append({ org, at: row.at, charge: c });
   }

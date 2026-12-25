@@ -256,7 +256,7 @@ function createWiredGateway(options = {}) {
     // Upstream error text can echo request content: provider failures keep only the code.
     if (row.error_class === "error" && ctx.obs.error?.code) row.error_message = ctx.obs.error.code;
     const rec = ledger.finalize(ctx.request_id, row);
-    options.activity?.record(rec);
+    ctx.activity_row = options.activity?.record(rec) || null;
     return rec;
   }
 
@@ -365,7 +365,7 @@ function createWiredGateway(options = {}) {
         // A charge that lands on a later retry still belongs on this request's ledger row.
         on_recovered: async (usd) => {
           ctx.actual_usd = usd;
-          options.activity?.charge(ctx.auth?.org_id, ctx.request_id, usd);
+          options.activity?.charge(ctx.auth?.org_id, ctx.activity_row, usd);
           if (!enableLedger || !ledger.get(ctx.request_id)) return;
           ledger.finalize(ctx.request_id, { actual_usd: usd });
           if (typeof ledger.flush === "function") await ledger.flush();

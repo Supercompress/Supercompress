@@ -103,7 +103,18 @@ function modelView(m) {
     capabilities: m.capabilities,
     input_usd_per_mtok: m.input_usd_per_mtok,
     cached_input_usd_per_mtok: m.cached_input_usd_per_mtok ?? null,
+    cache_write_usd_per_mtok: m.cache_write_usd_per_mtok ?? null,
     output_usd_per_mtok: m.output_usd_per_mtok,
+    // A prompt over the threshold is billed at these rates, all of it.
+    long_context: m.long_context_threshold_tokens
+      ? {
+          over_tokens: m.long_context_threshold_tokens,
+          input_usd_per_mtok: m.long_input_usd_per_mtok ?? m.input_usd_per_mtok,
+          cached_input_usd_per_mtok: m.long_cached_input_usd_per_mtok ?? null,
+          cache_write_usd_per_mtok: m.long_cache_write_usd_per_mtok ?? null,
+          output_usd_per_mtok: m.long_output_usd_per_mtok ?? m.output_usd_per_mtok,
+        }
+      : null,
   };
 }
 
