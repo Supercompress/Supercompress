@@ -96,7 +96,7 @@ These approaches do not exclude each other. Code Mode shrinks the tool catalog, 
 
 ## Pricing
 
-Current plans and your free allowance are shown in the [dashboard](https://www.supercompress.dev/dashboard?signup=1).
+Current plans are shown in the [dashboard](https://www.supercompress.dev/dashboard?signup=1).
 
 ## FAQ
 
@@ -122,6 +122,6 @@ compressmcp abbreviates JSON keys in large MCP responses and keeps every value. 
 
 ### How much does SuperCompress cost?
 
-Current plans and your free allowance are shown in the dashboard at https://www.supercompress.dev/dashboard.
+Current plans are shown in the dashboard at https://www.supercompress.dev/dashboard.
 
 [Get API key](https://www.supercompress.dev/dashboard?signup=1) [Coding agents guide](https://docs.supercompress.dev/coding-agents)

@@ -51,18 +51,26 @@ function checkRateLimit(key, maxRequests, windowMs = RATE_LIMIT_WINDOW_MS) {
 
 /* ── Helpers ── */
 
-/** Get client IP from Vercel headers (trusted). */
+/**
+ * Client IP for rate limits.
+ * - Gateway app on Fly (SC_API_SURFACE=gateway): clients connect to Fly directly, and Fly
+ *   appends to whatever X-Forwarded-For the client sent, so only Fly-Client-IP is trusted.
+ * - supercompress-api: website traffic arrives through Vercel rewrites, so Fly-Client-IP is
+ *   a shared Vercel egress address. Vercel overwrites X-Forwarded-For with the real client,
+ *   so its first entry is used (the pre-existing behaviour).
+ * Off Fly, Fly-Client-IP is ignored: a client could send it.
+ */
 function clientIp(req) {
+  const onFlyGateway =
+    process.env.FLY_APP_NAME && String(process.env.SC_API_SURFACE || "").trim() === "gateway";
+  const fly = onFlyGateway && req.headers["fly-client-ip"];
+  if (fly) return String(fly).trim();
   return req.headers["x-forwarded-for"]?.split(",")[0]?.trim()
     || req.headers["x-real-ip"]
     || req.socket?.remoteAddress
     || "unknown";
 }
 
-/**
- * Parse a form-encoded (URL-encoded) string into an object.
- * Handles + as space, decodes URI components.
- */
 function parseFormEncoded(str) {
   const result = {};
   if (!str) return result;
@@ -90,12 +98,13 @@ function estimateBodyBytes(value) {
   }
 }
 
-function readBody(req) {
+function readBody(req, opts = {}) {
+  const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : MAX_BODY_BYTES;
   // Vercel serverless parses JSON bodies before the handler — req.body is already an object
   if (typeof req.body === "object" && req.body !== null && !Array.isArray(req.body)) {
     const bytes = estimateBodyBytes(req.body);
-    if (bytes > MAX_BODY_BYTES) {
-      const err = new Error(`Request body too large (max ${MAX_BODY_BYTES / 1000}KB)`);
+    if (bytes > maxBytes) {
+      const err = new Error(`Request body too large (max ${maxBytes / 1000}KB)`);
       err.status = 413;
       throw err;
     }
@@ -104,8 +113,8 @@ function readBody(req) {
   // Raw string body (bodyParser disabled or non-JSON content type)
   if (typeof req.body === "string") {
     const bytes = Buffer.byteLength(req.body, "utf8");
-    if (bytes > MAX_BODY_BYTES) {
-      const err = new Error(`Request body too large (max ${MAX_BODY_BYTES / 1000}KB)`);
+    if (bytes > maxBytes) {
+      const err = new Error(`Request body too large (max ${maxBytes / 1000}KB)`);
       err.status = 413;
       throw err;
     }

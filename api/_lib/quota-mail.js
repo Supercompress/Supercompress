@@ -203,6 +203,16 @@ async function maybeNotifyQuotaExhausted({
     return { ok: true, sent: false, reason: "already_sent" };
   }
 
+  // "Free allowance used" mail is for grandfathered free accounts only: not for
+  // post-paywall signups (they get the trial) or Pro accounts.
+  {
+    const proPlan = require("./pro-plan");
+    const merged = { ...(claims || {}), ...live };
+    if (merged.sc_paywall === 1 || merged.sc_paywall === true || proPlan.isProActive(merged)) {
+      return { ok: true, sent: false, reason: "pro_or_paywall_cohort" };
+    }
+  }
+
   const { firstNameFromUser } = require("./power-user");
   const extra = {
     email: to,
@@ -284,6 +294,7 @@ async function drainAuthQuotaMails({ cap = DRAIN_AUTH_CAP } = {}) {
         String(usage.month || "") === month
           ? Number(usage.tokens_in || 0) || 0
           : 0;
+      if (claims.sc_paywall === 1 || claims.sc_paywall === true || require("./pro-plan").isProActive(claims)) continue;
       const freeCap = freeAllowance(claims);
       // Aggressive conversion: email once they burn ≥98% of free (or are over).
       // Sitting at 4.999M without a mail was leaking cash — they feel the wall

@@ -28,7 +28,8 @@ async function resolveUser(req) {
   let plan = null;
   try {
     initFirebaseAdmin();
-    const full = await admin.auth().getUser(user.uid);
+    let full = await admin.auth().getUser(user.uid);
+    full = require("./_lib/pro-plan").applyPaywallCohort(full);
     display_name = full.displayName || null;
     plan = full.customClaims?.plan || full.customClaims?.plan_name || null;
   } catch {

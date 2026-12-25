@@ -16,7 +16,7 @@ import {
   browserLocalPersistence,
   getAdditionalUserInfo,
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { createOnboardingController } from "./dashboard-onboarding.js?v=5";
+import { createOnboardingController } from "./dashboard-onboarding.js?v=6";
 
 const API_BASE = window.SC_API_BASE || "";
 const SESSION_KEY = "sc_dash_session";
@@ -242,6 +242,8 @@ async function ensureFreshToken(force = false) {
       if (isAuthNetworkError(err)) {
         throw new Error(AUTH_NETWORK_MESSAGE);
       }
+      // Firebase signs this browser out when the session was revoked; say why.
+      setError(friendlyAuthError(err));
       throw err;
     }
   }
@@ -263,7 +265,11 @@ function authErrorCode(err) {
 }
 
 function friendlyAuthError(err, { intent = "auth" } = {}) {
-  if (isAuthNetworkError(err)) return AUTH_NETWORK_MESSAGE;
+  if (isAuthNetworkError(err)) {
+    return intent === "google"
+      ? "Couldn’t reach Google sign-in. Check your connection, VPN or ad blocker, then try again, or use email and password."
+      : AUTH_NETWORK_MESSAGE;
+  }
   const code = authErrorCode(err);
   switch (code) {
     case "auth/email-already-in-use":
@@ -282,6 +288,8 @@ function friendlyAuthError(err, { intent = "auth" } = {}) {
         : "Incorrect email or password.";
     case "auth/too-many-requests":
       return "Too many sign-in attempts. Wait a few minutes, then try again — or use Continue with Google.";
+    case "auth/user-token-expired":
+      return "Your session ended because the account password or sign-in changed. Log in again.";
     case "auth/user-disabled":
       return "This account has been disabled. Contact support if that seems wrong.";
     case "auth/popup-closed-by-user":
@@ -329,10 +337,17 @@ async function signInWithGoogleResilient(authInstance, provider) {
   try {
     return await signInWithPopup(authInstance, provider);
   } catch (err) {
-    if (!shouldFallbackGoogleRedirect(err)) throw err;
+    // With a cross-origin authDomain, browsers that partition storage drop the redirect
+    // result and the user lands back on this page signed out with no error. Surface the
+    // popup error instead; it says what to do.
+    if (!shouldFallbackGoogleRedirect(err) || !redirectSignInWorks()) throw err;
   }
   await signInWithRedirect(authInstance, provider);
   return null;
+}
+
+function redirectSignInWorks() {
+  return String(cfg?.authDomain || "") === window.location.host;
 }
 
 async function getUserToken(user, retries = 2) {
@@ -1098,6 +1113,7 @@ async function loadSubscription() {
   if (!statusCard) return;
 
   try {
+    await syncProAfterCheckout();
     const sub = await apiFetch("/api/billing");
     lastBillingSub = sub;
     renderSubscription(sub);
@@ -1135,9 +1151,151 @@ function billingUsageState(sub = {}) {
   return { freeCap, used, payg, limitHit };
 }
 
+/* ── SuperCompress Pro (7-day free trial, auto-renew, cancel anytime) ── */
+
+function proMoney(n) {
+  const v = Number(n);
+  return `$${v % 1 ? v.toFixed(2) : v}`;
+}
+
+function proDate(iso) {
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime())
+    ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+    : "";
+}
+
+function proSaleEnd(iso) {
+  const d = new Date(new Date(iso).getTime() - 1000);
+  return Number.isFinite(d.getTime())
+    ? d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/Los_Angeles" })
+    : "";
+}
+
+function renderProCard(sub) {
+  const pro = sub.pro || { status: "none", active: false };
+  const offer = sub.pro_offer;
+  if (!offer && !pro.active) return "";
+  const sale = offer?.sale && offer.sale.active ? offer.sale : null;
+  const includedM = Math.round(Number(offer?.included_tokens || 1e8) / 1e6);
+
+  if (pro.active) {
+    const canceling = Boolean(sub.cancel_at_period_end) || pro.cancel_at_period_end;
+    const end = proDate(pro.period_end);
+    const line = pro.trialing
+      ? canceling
+        ? `Free trial, ends ${end}. Auto-renew is off, so you won't be charged.`
+        : `Free trial, ends ${end}. Then it renews automatically. Cancel before then and you won't be charged.`
+      : canceling
+        ? `Auto-renew is off. Pro stays on until ${end}.`
+        : `Renews ${end}. ${includedM}M compressed tokens a month included.`;
+    return `
+      <div class="dash-pro-card dash-pro-card--active">
+        <div class="dash-pro-card-copy">
+          <div class="dash-pro-card-kicker">${pro.trialing ? "Pro · free trial" : "Pro"}</div>
+          <p>${escapeHtml(line)}</p>
+        </div>
+        <div class="dash-pro-card-actions">
+          ${canceling
+            ? `<button type="button" class="btn-brand" id="btn-pro-reactivate">Turn auto-renew on</button>`
+            : `<button type="button" class="btn-brand dash-pro-btn-quiet" id="btn-pro-cancel">${pro.trialing ? "Cancel trial" : "Cancel Pro"}</button>`}
+        </div>
+      </div>`;
+  }
+
+  const trial = offer.trial_eligible !== false;
+  const price = sale
+    ? `<s>${proMoney(offer.price_usd)}</s> <strong>${proMoney(sale.price_usd)}/mo</strong> for ${sale.months} months`
+    : `<strong>${proMoney(offer.price_usd)}/mo</strong>`;
+  return `
+    <div class="dash-pro-card${sub.trial_required ? " dash-pro-card--required" : ""}" ${sub.trial_required ? 'role="alert"' : ""}>
+      <div class="dash-pro-card-copy">
+        <div class="dash-pro-card-kicker">${sale ? `Black Friday · ${sale.percent_off}% off Pro` : "SuperCompress Pro"}</div>
+        <h2>${trial ? `Try Pro free for ${offer.trial_days} days` : "Upgrade to Pro"}</h2>
+        <p>${includedM}M compressed tokens a month for every agent you run. ${trial ? "$0 today, then " : ""}${price}. Renews automatically, cancel anytime.${sale ? ` Ends ${escapeHtml(proSaleEnd(sale.ends_at))}.` : ""}</p>
+      </div>
+      <div class="dash-pro-card-actions">
+        <button type="button" class="btn-brand" id="btn-pro-start">${trial ? "Start free trial" : "Start Pro"}</button>
+      </div>
+    </div>`;
+}
+
+function bindProCard() {
+  $("btn-pro-start")?.addEventListener("click", handleStartProTrial);
+  $("btn-pro-cancel")?.addEventListener("click", () => handleProCancel(true));
+  $("btn-pro-reactivate")?.addEventListener("click", () => handleProCancel(false));
+}
+
+async function handleStartProTrial() {
+  const btn = $("btn-pro-start");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Opening checkout…";
+  }
+  try {
+    const data = await apiFetch("/api/billing", {
+      method: "POST",
+      body: JSON.stringify({ action: "start_pro_trial", return_to: "dashboard", source: "dashboard" }),
+    });
+    if (data?.url) {
+      window.location.href = data.url;
+      return;
+    }
+    throw new Error("Checkout did not return a link.");
+  } catch (err) {
+    alert(err?.message || "Could not start the trial. Try again.");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Start free trial";
+    }
+  }
+}
+
+async function handleProCancel(cancel) {
+  const pro = lastBillingSub?.pro || {};
+  if (cancel) {
+    const ok = confirm(
+      pro.trialing
+        ? "Cancel your free trial? You won't be charged, and Pro stays on until the trial ends."
+        : "Turn off auto-renew? Pro stays on until the end of this billing period."
+    );
+    if (!ok) return;
+  }
+  try {
+    const data = await apiFetch("/api/billing", {
+      method: "POST",
+      body: JSON.stringify({ action: cancel ? "cancel_pro" : "reactivate_pro" }),
+    });
+    if (data?.message) alert(data.message);
+  } catch (err) {
+    alert(err?.message || "Could not update Pro. Try Manage billing instead.");
+  }
+  loadSubscription();
+}
+
+/** Back from Pro Checkout on the dashboard: pull the new subscription in right away. */
+async function syncProAfterCheckout() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("pro") !== "started") return;
+    await apiFetch("/api/billing", { method: "POST", body: JSON.stringify({ action: "sync_pro" }) });
+    params.delete("pro");
+    params.delete("session_id");
+    const qs = params.toString();
+    window.history?.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+  } catch (_) {
+    /* webhook will catch up */
+  }
+}
+
 function renderPaygNudge(sub) {
   const banner = $("dash-payg-banner");
   if (!banner) return;
+  if (sub?.trial_required || sub?.pro?.active) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
   const { freeCap, used, payg, limitHit } = billingUsageState(sub);
 
   if (payg && !limitHit) {
@@ -1169,7 +1327,7 @@ function renderPaygNudge(sub) {
   } else if (hasUse) {
     tone = "";
     copy =
-      "Nice — first compress landed. Add credits so compression never hard-stops. You still get 1M free, then $0.10/1M.";
+      "Nice — first compress landed. Add credits so compression never hard-stops. $0.10/1M" + (freeCap > 0 ? " after your free allowance." : ".");
   } else {
     banner.classList.add("hidden");
     banner.innerHTML = "";
@@ -1276,13 +1434,17 @@ function renderSubscription(sub) {
   const overageUsd = Number(sub.estimated_overage_usd || 0);
   const billable = sub.billable_tokens || Math.max(0, used - freeCap);
 
-  const title = limitHit ? "Paused — credits needed" : payg || creditWallet ? "Pay as you go" : "Free allowance";
+  const title = limitHit ? "Paused — credits needed" : payg || creditWallet ? "Pay as you go" : freeCap > 0 ? "Free allowance" : "No plan yet";
   const badge = limitHit ? "LOCKED" : payg || creditWallet
     ? (sub.cancel_at_period_end ? "cancels at period end" : (sub.status || "active"))
-    : "free";
+    : freeCap > 0 ? "free" : "not started";
 
+  const trialRequired = Boolean(sub.trial_required);
+  // Accounts without a monthly allowance should not be shown the 1M free plan.
+  document.querySelector('#plans-grid [data-plan="free"]')?.classList.toggle("hidden", !(freeCap > 0));
   statusCard.innerHTML = `
-    ${limitHit ? `
+    ${renderProCard(sub)}
+    ${limitHit && !trialRequired ? `
       <div class="dash-paywall-lock" role="alert">
         <div class="dash-paywall-lock-kicker">Paywall</div>
         <h2>Compression is paused</h2>
@@ -1299,7 +1461,7 @@ function renderSubscription(sub) {
             ? `<span style="margin-left:8px;font-size:13px;color:var(--text-body)">Credit balance <strong>$${creditBalance.toFixed(2)}</strong></span>`
             : payg && sub.has_active_subscription
               ? `<span style="margin-left:8px;font-size:13px;color:var(--text-body)">Period ends ${formatDate(sub.period_end)}</span>`
-              : `<span style="margin-left:8px;font-size:13px;color:var(--text-body)">1M free tokens each month · then $0.10 / 1M</span>`
+              : `<span style="margin-left:8px;font-size:13px;color:var(--text-body)">${freeCap > 0 ? `${formatNum(freeCap)} free tokens each month · then $0.10 / 1M` : "Start a free trial or add credits to compress"}</span>`
           }
         </p>
       </div>
@@ -1317,7 +1479,7 @@ function renderSubscription(sub) {
         }
       </div>
     </div>
-    <div class="dash-billing-usage-bar-wrap">
+    ${freeCap > 0 ? `<div class="dash-billing-usage-bar-wrap">
       <div class="dash-billing-usage-bar-label">
         <span><strong>${formatNum(freeUsed)}</strong> / ${formatNum(freeCap)} free tokens used</span>
         <span>${pct}%</span>
@@ -1325,26 +1487,28 @@ function renderSubscription(sub) {
       <div class="dash-billing-usage-track" data-usage-pct="${pct}" data-usage-color="${meterColor}">
         <div class="dash-billing-usage-fill ${fillClass}" style="width:${pct}%"></div>
       </div>
-    </div>
+    </div>` : ""}
     ${creditWallet || hasCreditBalance
-      ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">Prepaid wallet at $0.10 / 1M after free. Load $${Number(sub.min_credit_limit_usd || 10)}+ (about ${Math.round(Number(sub.min_credit_limit_usd || 10) / Number(sub.usd_per_million || 0.1))}M+ tokens).</p>`
+      ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">Prepaid wallet at $0.10 / 1M${freeCap > 0 ? " after free" : ""}. Load $${Number(sub.min_credit_limit_usd || 10)}+ (about ${Math.round(Number(sub.min_credit_limit_usd || 10) / Number(sub.usd_per_million || 0.1))}M+ tokens).</p>`
       : payg && billable > 0
       ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">Overage this month: <strong>${formatNum(billable)}</strong> tokens (~$${overageUsd.toFixed(2)} estimated)</p>`
       : payg
-        ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">No overage yet. Usage beyond 1M bills at $0.10 / 1M tokens.</p>`
-        : pct >= 100
+        ? `<p style="margin:12px 0 0;font-size:13px;color:var(--text-body)">No overage yet. Usage${freeCap > 0 ? ` beyond ${formatNum(freeCap)}` : ""} bills at $0.10 / 1M tokens.</p>`
+        : pct >= 100 && freeCap > 0
           ? `<p style="margin:12px 0 0;font-size:14px;color:#b91c1c;font-weight:600">Free allowance used. Add credits to keep compressing.</p>`
           : ""
     }
   `;
 
   $("btn-paywall-unlock")?.addEventListener("click", () => handleEnablePayg());
+  bindProCard();
   paintBillingUsageMeter(statusCard.querySelector(".dash-billing-usage-track"));
   // Update plan cards
   document.querySelectorAll(".dash-plan-card").forEach((card) => {
     const plan = card.dataset.plan;
     const isFreeCard = plan === "free";
     const isPaygCard = plan === "payg";
+    if (isFreeCard) card.classList.toggle("hidden", Boolean(sub.trial_required));
     card.classList.toggle("dash-plan-card--current", isFreeCard ? !payg : payg);
     const cta = card.querySelector(".dash-plan-cta");
     if (!cta) return;
@@ -1421,11 +1585,12 @@ function openCreditsModal() {
   const payg = !!(lastBillingSub?.payg_enabled || lastBillingSub?.credit_wallet);
   const balance = Number(lastBillingSub?.credit_balance_usd || 0);
 
+  const afterFree = Number(lastBillingSub?.free_tokens_per_month ?? 1_000_000) > 0;
   if (title) title.textContent = payg ? "Add credits" : "Unlock with credits";
   if (lead) {
     lead.textContent = payg
-      ? `Balance $${balance.toFixed(2)}. $0.10 = 1M tokens after free. $10 ≈ ${Math.round(10 / rate)}M tokens.`
-      : `$0.10 = 1M tokens after your free monthly allowance. $10 ≈ ${Math.round(10 / rate)}M tokens.`;
+      ? `Balance $${balance.toFixed(2)}. $0.10 = 1M tokens${afterFree ? " after free" : ""}. $10 ≈ ${Math.round(10 / rate)}M tokens.`
+      : `$0.10 = 1M tokens${afterFree ? " after your free monthly allowance" : ""}. $10 ≈ ${Math.round(10 / rate)}M tokens.`;
   }
   if (input) {
     input.min = String(min);
@@ -1569,7 +1734,7 @@ async function handleManageBilling() {
 }
 
 async function handleCancelSubscription() {
-  if (!confirm("Disable pay-as-you-go? You'll keep access until the end of the current billing period, then return to the free 1M token allowance.")) {
+  if (!confirm("Disable pay-as-you-go? You'll keep access until the end of the current billing period.")) {
     return;
   }
   try {
@@ -2460,7 +2625,7 @@ async function initFirebaseAuth() {
       t.classList.toggle("active", t.dataset.tab === authTab);
     });
     const submit = $("auth-submit");
-    if (submit) submit.textContent = authTab === "signup" ? "Create free account" : "Log in";
+    if (submit) submit.textContent = authTab === "signup" ? "Create account" : "Log in";
     const pw = $("auth-password");
     if (pw) pw.autocomplete = authTab === "signup" ? "new-password" : "current-password";
     const forgot = $("btn-forgot-password");
@@ -2473,14 +2638,14 @@ async function initFirebaseAuth() {
       const title = $("auth-title");
       const subtitle = $("auth-subtitle");
       const label = document.querySelector(".dash-auth-card .dash-section-label");
-      if (label) label.textContent = authTab === "signup" ? "Free to start" : "Welcome back";
+      if (label) label.textContent = authTab === "signup" ? "7-day free trial" : "Welcome back";
       if (title) {
-        title.textContent = authTab === "signup" ? "Get your free API key" : "Log in";
+        title.textContent = authTab === "signup" ? "Get your API key" : "Log in";
       }
       if (subtitle) {
         subtitle.textContent =
           authTab === "signup"
-            ? "1M free tokens/mo · then $0.10/1M. Google takes one click — your key is ready instantly."
+            ? "7-day free trial, then $10/mo. Card required, cancel anytime. Google sign-up takes one click."
             : "Sign in to manage API keys, usage, and billing.";
       }
       document.querySelectorAll(".dash-auth-tab").forEach((t) => {

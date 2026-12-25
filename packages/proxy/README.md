@@ -1,10 +1,10 @@
 # SuperCompress
 
-**SuperCompress v2 — cut ~64% of LLM input tokens for coding agents, without losing the answer.**
+**Send your coding agent's model less context.** SuperCompress takes bulky text (logs, diffs, file reads, tool output) and the current question, and returns the original lines that answer it. It never rewrites or summarizes, and your question is never compressed.
 
-~400M Neural Keep on the SuperCompress API scores bulky context (files, logs, tool dumps, pastes) against the current question and drops the rest. Your ask stays intact. This package wires Cursor / Claude Code / Codex / 40+ harnesses into that API via MCP + hooks.
+This package connects Claude Code, Cursor, Codex and 40+ other agents to SuperCompress with one command.
 
-[Website](https://www.supercompress.dev) · [Benchmarks](https://www.supercompress.dev/benchmarks) · [Playground](https://www.supercompress.dev/playground) · [Docs](https://docs.supercompress.dev/coding-agents)
+[Website](https://www.supercompress.dev) · [Docs](https://www.supercompress.dev/docs/coding-agents) · [Playground](https://www.supercompress.dev/playground) · [Benchmarks](https://www.supercompress.dev/benchmarks)
 
 ---
 
@@ -20,14 +20,14 @@ Requires Node.js 18+.
 
 ## Quick start (recommended)
 
-One command links your account and **auto-adds MCP + hooks** across **40+ harnesses** (25+ get a native auto MCP plugin — Cursor, Claude Code, Codex, Goose, Zed, OpenCode, fx, Hermes, OpenClaw, Grok Build, **Grok Bot** (hosted MCP URL), Gemini, Windsurf, Continue, and more):
+One command finds the agents on your machine, adds SuperCompress to each and links your account in the browser:
 
 ```bash
 supercompress setup
 supercompress doctor
 ```
 
-Then restart your agent so integrations reload. That’s it.
+Then restart your agent so it loads the new tools.
 
 Re-detect later (new agent installed, etc.):
 
@@ -44,26 +44,6 @@ supercompress agents connect
 ```
 
 That prints a stdio MCP snippet and writes an Agent Plugins 1.0 pack you can drop into any compatible client.
----
-
-## Benchmarks
-
-Same keep-budget (**35% of tokens kept**). Who still has the answer?
-
-| Method | Answer-critical kept |
-|---|---:|
-| FIFO / truncation | **24.8%** |
-| Summarization | **60.5%** |
-| H2O | **97.9%** |
-| **SuperCompress** | **100%** |
-
-| Metric | Result |
-|---|---:|
-| Oracle recall (fixed budget) | **100%** |
-| Mean token cut (real suite) | **~67%** |
-| Important lines kept (compiler) | **100%** |
-
-Full methodology and charts: **[supercompress.dev/benchmarks](https://www.supercompress.dev/benchmarks)**
 
 ---
 
@@ -76,9 +56,11 @@ Your agent ──→ SuperCompress (hooks / MCP) ──→ smaller context ─�
 ```
 
 1. You ask a question (never rewritten).
-2. Large context is scored against that question.
-3. Evidence-critical lines stay in original wording; filler drops.
-4. You pay for fewer input tokens.
+2. Bulky text is scored against that question.
+3. Lines that answer it are kept word for word; the rest is dropped.
+4. If nothing can be dropped safely, the text comes back unchanged.
+
+Every call reports the tokens before and after, so you can see the saving on your own work. How much you save depends on the text: long logs shrink a lot, short or dense text may not shrink at all.
 
 ---
 
@@ -86,7 +68,7 @@ Your agent ──→ SuperCompress (hooks / MCP) ──→ smaller context ─�
 
 | Command | What it does |
 |---------|----------------|
-| `supercompress` / `tui` | Interactive paper-branded UI (default in a TTY; [Bun](https://bun.sh)) |
+| `supercompress` / `tui` | Interactive terminal UI (default in a terminal; needs [Bun](https://bun.sh)) |
 | `supercompress setup` | **Recommended** — link account, detect agents, install MCP + hooks |
 | `supercompress plugin` | Refresh agent integrations anytime |
 | `supercompress doctor` | Per-harness health matrix (account / MCP / hooks) |
@@ -155,20 +137,20 @@ The default `max` policy uses a 5h window all the way to the provider's cutoff i
 
 ## Account & pricing
 
-**1M tokens/month free**, then **$0.10 / 1M** from the [dashboard](https://www.supercompress.dev/dashboard).
+SuperCompress Pro is **$10 a month** with 100M tokens, after a 7-day free trial. See [pricing](https://www.supercompress.dev/pricing) and manage it from the [dashboard](https://www.supercompress.dev/dashboard).
 
 ---
 
 ## Privacy
 
-Hooks / MCP run on your machine. Provider API keys stay with your agent. Context text is sent to the SuperCompress API so the hosted compiler can compress it.
+Hooks / MCP run on your machine. Provider API keys stay with your agent. Context text is sent to the SuperCompress API over HTTPS so it can be compressed. See the [privacy policy](https://www.supercompress.dev/privacy).
 
 ---
 
 ## More
 
-- Coding agents: https://docs.supercompress.dev/coding-agents  
-- HTTP / Python API: https://docs.supercompress.dev/quickstart  
+- Coding agents: https://www.supercompress.dev/docs/coding-agents  
+- HTTP and Python: https://www.supercompress.dev/docs/quickstart  
 - Source: https://github.com/Supercompress/Supercompress  
 
 ## License

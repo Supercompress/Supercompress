@@ -6,8 +6,9 @@ const { loadStore, mutateStore } = require("./_lib/store");
 const { getPlan } = require("./_lib/stripe");
 const admin = require("firebase-admin");
 
-const CONNECT_GET_IP_RPM = 30;
-const CONNECT_GET_CODE_RPM = 20;
+// The CLI polls every 1.5s (40/min); lower caps stall the link it is waiting for.
+const CONNECT_GET_IP_RPM = 120;
+const CONNECT_GET_CODE_RPM = 60;
 const CONNECT_LINK_TTL_MS = 10 * 60 * 1000;
 const {
   drainSecretOk,
@@ -182,7 +183,7 @@ async function mintConnectKey(ownerUid, maxKeys) {
 }
 
 async function handleConnectDevice(req, res) {
-  const { getDeviceLink, putDeviceLink } = require("./_lib/auth-connect");
+  const { getDeviceLink, linkDeviceOnce } = require("./_lib/auth-connect");
   const code = normalizeCode((req.method === "GET" ? req.query?.code : readBody(req)?.code) || "");
   if (!code || code.length < 6) {
     // Bots hit /api/connect-device with no code — soft 200 avoids error-rate spikes.
@@ -273,24 +274,17 @@ async function handleConnectDevice(req, res) {
 
   try {
     const user = await verifyUser(req);
-    const owner = await admin.auth().getUser(user.uid).catch(() => ({ uid: user.uid, customClaims: {} }));
+    let owner = await admin.auth().getUser(user.uid).catch(() => ({ uid: user.uid, customClaims: {} }));
+    owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
     const plan = getPlan(owner.customClaims?.sc_plan || "free");
-    const key = await mintConnectKey(user.uid, plan.max_keys);
-    const secret = key.secret || key.full_key || null;
-    if (!secret || !String(secret).startsWith(KEY_PREFIX)) {
-      return json(res, 500, { detail: "Could not create account key" });
-    }
-
     const body = readBody(req) || {};
     const source = String(body.source || "oauth").trim().slice(0, 40) || "oauth";
     const agents = Array.isArray(body.agents)
       ? body.agents.map((a) => String(a || "").trim().toLowerCase().slice(0, 40)).filter(Boolean).slice(0, 20)
       : [];
 
-    // Auth-only handshake — never touches gist/Firestore store.
-    await putDeviceLink(code, {
-      ownerUid: user.uid,
-      secret,
+    const { secret, keyId } = await linkDeviceOnce(code, user.uid, {
+      mint: () => mintConnectKey(user.uid, plan.max_keys),
       source,
       agents,
     });
@@ -300,7 +294,7 @@ async function handleConnectDevice(req, res) {
       status: "linked",
       owner_uid: user.uid,
       secret,
-      key_id: key.key?.id || null,
+      key_id: keyId,
       agent_plugin: {
         linked: true,
         source,
@@ -327,6 +321,7 @@ async function handleUsage(req, res) {
       const user = await verifyUser(req);
       ownerUid = user.uid;
       owner = await admin.auth().getUser(user.uid);
+      owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
     }
 
     const { loadCodingAgentUsage, loadAgentPluginLink } = require("./_lib/store");
@@ -421,7 +416,8 @@ async function resolveOwnerFromReq(req) {
     };
   }
   const user = await verifyUser(req);
-  const owner = await admin.auth().getUser(user.uid);
+  let owner = await admin.auth().getUser(user.uid);
+  owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
   return { uid: user.uid, owner, via: "firebase", key_prefix: null };
 }
 
@@ -890,7 +886,8 @@ module.exports = async (req, res) => {
       const admin = require("firebase-admin");
       const { initFirebaseAdmin } = require("./_lib/auth");
       initFirebaseAdmin();
-      const owner = await admin.auth().getUser(user.uid);
+      let owner = await admin.auth().getUser(user.uid);
+      owner = require("./_lib/pro-plan").applyPaywallCohort(owner, { persist: false });
       const claims = owner.customClaims || {};
       const onboard = require("./_lib/onboarding");
 

@@ -10,6 +10,8 @@
 
 let stripeClient = null;
 
+const STRIPE_API_VERSION = "2026-09-30.endive";
+
 function getStripe() {
   if (stripeClient) return stripeClient;
 
@@ -22,6 +24,9 @@ function getStripe() {
 
   const Stripe = require("stripe");
   stripeClient = new Stripe(secretKey, {
+    // Pinned: an SDK major bump must not silently change the Stripe API version billing
+    // runs on. This is stripe@23's default; change it only with a test-mode billing pass.
+    apiVersion: STRIPE_API_VERSION,
     maxNetworkRetries: 2,
   });
 
@@ -47,8 +52,17 @@ function onboardBonusTokens() {
   return 0;
 }
 
-/** Free allowance excludes retired promotional bonuses. */
-function freeAllowance() {
+/**
+ * Monthly tokens before credits are burned. Retired promotional bonuses are excluded.
+ *   Pro (trial or paid)            → Pro included tokens (trial: smaller trial allowance)
+ *   post-paywall account, no Pro   → 0 (hard paywall: start the free trial)
+ *   everyone else (grandfathered)  → 1M free
+ */
+function freeAllowance(claims = {}) {
+  const pro = require("./pro-plan");
+  const included = pro.proIncludedTokens(claims);
+  if (included != null) return included;
+  if (pro.requiresProTrial(claims)) return 0;
   return FREE_TOKENS_PER_MONTH;
 }
 
@@ -255,8 +269,8 @@ async function reportPaygUsage(owner, tokensInThisMonth) {
 }
 
 /**
- * Create a Stripe Checkout session that charges `creditUsd` and saves the card
- * for optional auto-recharge.
+ * Create a Stripe Checkout session that charges `creditUsd`. The card is saved for
+ * off-session charges only when the buyer turned auto-recharge on.
  */
 async function createCreditTopUpCheckout({
   customerId,
@@ -265,9 +279,11 @@ async function createCreditTopUpCheckout({
   autoRecharge = true,
   baseUrl = "https://www.supercompress.dev",
   kind = "credit_topup",
+  bonusUsd = 0,
 }) {
   const stripe = getStripe();
   const amount = normalizeCreditLimitUsd(creditUsd);
+  const bonus = Math.max(0, Number(bonusUsd) || 0);
   const unitAmount = Math.round(amount * 100);
 
   const session = await stripe.checkout.sessions.create({
@@ -281,7 +297,9 @@ async function createCreditTopUpCheckout({
           unit_amount: unitAmount,
           product_data: {
             name: "SuperCompress credit",
-            description: `$${amount.toFixed(2)} prepaid usage credit ($0.10 / 1M tokens after 1M free/mo)`,
+            description: bonus > 0
+              ? `$${amount.toFixed(2)} prepaid usage credit + $${bonus.toFixed(2)} new-customer bonus ($0.10 / 1M tokens after 1M free/mo)`
+              : `$${amount.toFixed(2)} prepaid usage credit ($0.10 / 1M tokens after 1M free/mo)`,
           },
         },
       },
@@ -296,8 +314,17 @@ async function createCreditTopUpCheckout({
       credit_usd: String(amount),
       auto_recharge: autoRecharge ? "true" : "false",
     },
+    // Save the card for off-session charges only with auto-recharge consent, and say so
+    // on the payment page. A one-time purchase must not leave a reusable mandate behind.
+    custom_text: {
+      submit: {
+        message: autoRecharge
+          ? `Auto-recharge is ON. You authorize SuperCompress to charge your saved payment method $${amount.toFixed(2)} whenever your prepaid credits run out. Turn it off in Dashboard > Billing.`
+          : "One-time credit purchase. Auto-recharge is OFF.",
+      },
+    },
     payment_intent_data: {
-      setup_future_usage: "off_session",
+      ...(autoRecharge ? { setup_future_usage: "off_session" } : {}),
       metadata: {
         user_id: userId,
         plan_id: "payg",
@@ -633,6 +660,7 @@ async function attemptAutoRecharge(owner) {
 }
 
 module.exports = {
+  STRIPE_API_VERSION,
   getStripe,
   PLANS,
   getPlan,

@@ -45,5 +45,18 @@ if (!/frame-src[^;]*'self'/.test(csp) || !/frame-src[^;]*\*\.firebaseapp\.com/.t
   console.error("FAIL: CSP frame-src must allow 'self' and https://*.firebaseapp.com for Google auth");
   process.exit(1);
 }
+// Firebase Auth loads https://apis.google.com/js/api.js for the Google sign-in iframe.
+if (!/script-src[^;]*https:\/\/apis\.google\.com/.test(csp)) {
+  console.error("FAIL: CSP script-src must allow https://apis.google.com for Google sign-in");
+  process.exit(1);
+}
+if (!/connect-src[^;]*https:\/\/apis\.google\.com/.test(csp)) {
+  console.error("FAIL: CSP connect-src must allow https://apis.google.com for Google sign-in");
+  process.exit(1);
+}
+if (!/form-action[^;]*https:\/\/accounts\.google\.com/.test(csp)) {
+  console.error("FAIL: CSP form-action must allow https://accounts.google.com for Google sign-in");
+  process.exit(1);
+}
 
 console.log("ok firebase-auth-proxy guard");

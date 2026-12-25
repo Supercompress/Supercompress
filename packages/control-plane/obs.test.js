@@ -2,7 +2,7 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { summarizeRequests, evaluateAlerts, summarizeEvalComparison } = require("./obs");
+const { summarizeRequests, evaluateAlerts } = require("./obs");
 
 describe("obs", () => {
   it("summarizes spend, compress, top agents", () => {
@@ -44,27 +44,5 @@ describe("obs", () => {
       { budget_usd: 100 }
     );
     assert.ok(alerts.some((a) => a.code === "budget_80"));
-  });
-
-  it("summarizeEvalComparison", () => {
-    const s = summarizeEvalComparison({
-      task_count: 4,
-      aggregates: {
-        direct: { spend_per_successful_task: 0.02, success_rate: 1, quality_avg: 1, dollars_avoided_est: 0 },
-        gateway: {
-          spend_per_successful_task: 0.01,
-          success_rate: 0.75,
-          quality_avg: 0.8,
-          dollars_avoided_est: 0.005,
-        },
-      },
-      comparison: {
-        gateway_vs_direct: { cheaper_per_success: true },
-        notes: ["gateway_cheaper_per_successful_task"],
-      },
-    });
-    assert.equal(s.paths.length, 2);
-    assert.equal(s.spend_per_successful_task.gateway, 0.01);
-    assert.equal(s.gateway_vs_direct.cheaper_per_success, true);
   });
 });

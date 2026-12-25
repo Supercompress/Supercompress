@@ -19,7 +19,7 @@ Usage:
     )
 
     response = client.chat.completions.create(
-        model="gpt-4o",
+        model="gpt-6-luna",
         messages=[...],
     )
 
@@ -29,7 +29,7 @@ Usage:
         budget_ratio=0.35,
     )
     response = await async_client.chat.completions.create(
-        model="gpt-4o",
+        model="gpt-6-luna",
         messages=[...],
     )
 """

@@ -1071,7 +1071,48 @@ Arjun`);
   };
 }
 
+/**
+ * Pro trial reminder (Stripe trial_will_end fires 3 days before the trial ends).
+ * Plain and specific: when it renews, what it costs, and how to cancel.
+ */
+function trialEndingCopy({ email, firstName, trialEnd, amountCents, discountPercent }) {
+  const hi = firstName ? `Hey ${firstName}` : "Hey";
+  const endMs = Number(trialEnd) * 1000;
+  const when = Number.isFinite(endMs) && endMs > 0
+    ? new Date(endMs).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/Los_Angeles" })
+    : "in 3 days";
+  const base = Number(amountCents) > 0 ? Number(amountCents) / 100 : 10;
+  const pct = Number(discountPercent) || 0;
+  const price = pct > 0 ? base * (100 - pct) / 100 : base;
+  const priceLabel = `$${price.toFixed(price % 1 ? 2 : 0)}/month`;
+  const subject = `Your SuperCompress Pro trial ends ${when}`;
+  const text = plainCopy(`${hi},
+
+Quick heads-up: your free SuperCompress Pro trial ends on ${when}. After that it renews automatically at ${priceLabel}${pct > 0 ? " (your Black Friday price)" : ""}, and you keep 100M compressed tokens every month.
+
+You don't need to do anything to keep Pro.
+
+If you'd rather not continue, cancel in Billing before then and you won't be charged:
+${SITE}/dashboard#billing
+
+Questions or something not working? Just reply. I read every email.
+
+Arjun`);
+  return { subject, text, html: textToMinimalHtml(text), to: email };
+}
+
+async function sendTrialEndingEmail({ email, firstName, trialEnd, amountCents, discountPercent, idempotencyKey }) {
+  if (!email || !String(email).includes("@")) {
+    return { ok: false, error: "missing email" };
+  }
+  const copy = trialEndingCopy({ email: String(email).trim(), firstName, trialEnd, amountCents, discountPercent });
+  const result = await sendViaResend({ ...copy, idempotencyKey: idempotencyKey || null });
+  return { ...result, subject: copy.subject, text: copy.text };
+}
+
 module.exports = {
+  trialEndingCopy,
+  sendTrialEndingEmail,
   welcomeCopy,
   launchV2Copy,
   powerUserCopy,

@@ -1,7 +1,7 @@
 {
   "name": "supercompress-cli",
   "version": "1.0.4",
-  "description": "SuperCompress CLI — auto-compress LLM context for coding agents. Cuts 64% of token costs.",
+  "description": "SuperCompress command line: send your coding agent's model less context.",
   "keywords": [
     "supercompress",
     "prompt-compression",
