@@ -39,6 +39,9 @@ kill_timeout = 300
   # Neural Keep budget inside the request path; past it the local compiler runs instead.
   SC_CP_NK_BUDGET_MS = "1500"
   SC_CP_UPSTREAM_TIMEOUT_MS = "290000"
+  # Request bodies held at once, all accounts. Each byte costs about 7 in memory while its call
+  # runs (measured), so the 256 MB default can outgrow this 1 GB machine. Past it: 503, retry.
+  SC_API_MAX_BUFFERED_BYTES = "100663296"
   # Drain window after SIGTERM; must stay under kill_timeout (300s) and above the upstream
   # timeout, so a stream already running when a deploy starts can finish and settle.
   SC_SHUTDOWN_GRACE_MS = "295000"

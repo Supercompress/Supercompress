@@ -404,18 +404,18 @@ describe("shared machine", () => {
     assert.deepEqual(seen, [300_000, 50_000, 300_001], "a block is compressed once");
   });
 
-  it("does not wait for a large body from a caller with no API key", async () => {
+  it("reads a large body only when the handler asks for it", async () => {
     let sawBody;
     // Flags come from the real router, so dropping them there fails this test.
     const real = resolveRoute("/v1/chat/completions");
-    const route = { ...real, handler: (req, res) => { sawBody = req.body; res.statusCode = 401; res.end(); } };
+    const route = { ...real, handler: async (req, res) => { sawBody = req.headers.authorization ? await req.readJson() : req.body; res.statusCode = 401; res.end(); } };
     const server = createServer(() => route);
     await new Promise((r) => server.listen(0, r));
     try {
       const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
       const res = await fetch(url, { method: "POST", body: JSON.stringify({ messages: ["x"] }), headers: { "content-type": "application/json" } });
       assert.equal(res.status, 401);
-      assert.deepEqual(sawBody, {});
+      assert.equal(sawBody, undefined);
       await fetch(url, { method: "POST", body: '{"a":1}', headers: { "content-type": "application/json", authorization: "Bearer sc_live_x" } });
       assert.deepEqual(sawBody, { a: 1 });
     } finally {
@@ -428,21 +428,20 @@ describe("shared machine", () => {
 describe("audit follow-up", () => {
   const conflict = () => Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
 
-  it("a bare API key (no Bearer) still has its body read", async (t) => {
+  it("a bare API key (no Bearer) counts as a key; a caller with none is cut off", async (t) => {
     let seen;
     const server = createServer(() => ({
-      bearerFirst: true,
-      handler: async (req, res) => { seen = req.body; res.end("{}"); },
+      lazyBody: true,
+      handler: async (req, res) => { seen = await req.readJson(); res.end("{}"); },
     }));
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
     t.after(() => { server.closeAllConnections(); server.close(); });
     const url = `http://127.0.0.1:${server.address().port}/`;
     const post = (authorization) =>
       fetch(url, { method: "POST", headers: { authorization, "content-type": "application/json" }, body: '{"a":1}' });
-    await post("sc_live_x");
+    assert.notEqual((await post("sc_live_x")).headers.get("connection"), "close");
     assert.deepEqual(seen, { a: 1 });
-    await post("nope");
-    assert.deepEqual(seen, {});
+    assert.equal((await post("nope")).headers.get("connection"), "close");
   });
 
   it("shutdown can wait for work a handler does after its response ended", async (t) => {

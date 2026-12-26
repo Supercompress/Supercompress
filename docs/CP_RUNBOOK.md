@@ -106,6 +106,7 @@ Config (`fly.gateway.toml`, checked by `node scripts/check-control-plane-release
 | `SC_CP_NK_BUDGET_MS` | `1500` | Neural Keep budget inside a request; then the local compiler |
 | `SC_CP_UPSTREAM_TIMEOUT_MS` | `290000` | whole-response timeout per provider call |
 | `SC_SHUTDOWN_GRACE_MS` | `295000` | drain window after SIGTERM: above the upstream timeout, below Fly `kill_timeout` (300s), so streams running at deploy time finish and settle |
+| `SC_API_MAX_BUFFERED_BYTES` | `100663296` | request bodies held at once across all accounts (96 MB); past it, 503 with `Retry-After`. Sized for the 1 GB machine: raise it only with more memory |
 | `SC_CP_ACTIVITY_DIR` | unset | where `/v1/activity` keeps its history. Unset: in memory, so it starts over with each deploy (the reply's `since` says when). See "What customers see" |
 | `SC_CP_POLICY` / `SC_CP_POLICY_FILE` | optional | gateway-wide policy (allowlist, strategy, fallbacks, ceilings) |
 | `SC_CP_CATALOG` / `SC_CP_CATALOG_FILE` | optional | extra or overriding catalog models |

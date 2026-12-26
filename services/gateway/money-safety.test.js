@@ -77,7 +77,9 @@ before(async () => {
   const ks = path.join(ROOT, "api/_lib/firebase-key-store.js");
   require.cache[ks] = {
     id: ks, filename: ks, loaded: true,
-    exports: { authenticateKey: async (t) => ({ ownerUid: t.slice(8), keyId: `k_${t.slice(8)}` }) },
+    exports: {
+      authenticateKey: async (t) => (accounts.has(t.slice(8)) ? { ownerUid: t.slice(8), keyId: `k_${t.slice(8)}` } : null),
+    },
   };
   const cp = require(path.join(ROOT, "api/_lib/cp-billing"));
   billing = cp.createCreditBilling({
@@ -292,4 +294,23 @@ test("server-side tools the provider bills apart from tokens are refused", async
   assert.equal(r.json.error.code, "unsupported_parameter");
   const ok = await chat(a, { tools: [{ type: "function", function: { name: "f", parameters: {} } }] });
   assert.equal(ok.status, 200, ok.text);
+});
+
+test("a body is read only for a valid key, and one that explodes when parsed is refused", async () => {
+  const send = (key, body) =>
+    fetch(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer sc_live_${key}` },
+      body,
+    });
+  // Not JSON: reading it would answer 400.
+  assert.equal((await send("nobody", "{not json")).status, 401);
+  const a = account();
+  assert.equal((await send(a.uid, "{not json")).status, 400);
+  const bomb = `{"model":"x","messages":[${"[],".repeat(300_000)}[]]}`;
+  assert.equal((await send(a.uid, bomb)).status, 413);
+  // The same characters inside a prompt are fine.
+  reply = (_b, res) => sendJson(res, answer({ prompt_tokens: 10, completion_tokens: 1 }));
+  const quoted = await chat(a, { messages: [{ role: "user", content: `"\\${"[],".repeat(300_000)}` }] });
+  assert.equal(quoted.status, 200, quoted.text.slice(0, 200));
 });

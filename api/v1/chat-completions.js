@@ -151,9 +151,9 @@ module.exports = async function chatCompletions(req, res) {
 
   let body;
   try {
-    body = await readBody(req, { maxBytes: CHAT_MAX_BODY_BYTES });
+    body = req.readJson ? await req.readJson() : await readBody(req, { maxBytes: CHAT_MAX_BODY_BYTES });
   } catch (err) {
-    const status = err.status === 413 ? 413 : 400;
+    const status = err.status === 413 || err.status === 503 ? err.status : 400;
     return openAiError(res, status, err.message || "Invalid body", { request_id: requestId });
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) {
