@@ -484,6 +484,20 @@ function createWiredGateway(options = {}) {
         };
         return ctx;
       }
+      // Tools a provider runs itself (web search, code execution) are billed per use on top of
+      // the tokens, and the usage it reports does not show them: we could not charge for them.
+      const tools = ctx.normalized?.tools;
+      const ownTool = (t) => (t?.type == null ? t?.function || t?.name : t.type === "function" || t.type === "custom");
+      if (Array.isArray(tools) && !tools.every(ownTool)) {
+        ctx.aborted = true;
+        ctx.error = {
+          class: "invalid_request",
+          message: "tools must be of type function: the gateway does not offer tools the provider runs itself",
+          status: 400,
+          code: "unsupported_parameter",
+        };
+        return ctx;
+      }
       ctx.input_tokens_est = estimateInputTokens(ctx.normalized);
       // "auto": grade the task the person asked for (not the request size) before compression
       // touches anything, so the router can serve it from the cheapest tier that clears it.

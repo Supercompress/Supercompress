@@ -254,3 +254,42 @@ test("a stream cut off by our time limit is charged for the text it delivered", 
   // about 5,000 output tokens at $50/M + 10%
   assert.ok(a.spent() > 0.27 && a.spent() < 0.28, `charged $${a.spent()}`);
 });
+
+test("Idempotency-Key header: a retry replays the answer and is charged once", async () => {
+  const a = account();
+  reply = (_b, res) => sendJson(res, answer({ prompt_tokens: 10_000, completion_tokens: 0 }));
+  const headers = { "idempotency-key": "job-1" };
+  await chat(a, { model: "gpt-6-astra" }, { headers });
+  const once = a.spent();
+  assert.ok(once > 0);
+  const again = await chat(a, { model: "gpt-6-astra" }, { headers });
+  assert.equal(again.json.choices[0].message.content, "ok");
+  assert.equal(a.spent(), once);
+});
+
+test("labels the ledger keeps for every call must be short", async () => {
+  const a = account(0); // no credit needed to try this
+  const big = "x".repeat(100_000);
+  for (const body of [
+    { model: big },
+    { metadata: { agent_id: big } },
+    { metadata: { project_id: big } },
+    { metadata: { agent_id: { big } } },
+    { metadata: { idempotency_key: big } },
+    { idempotency_key: big },
+  ]) {
+    const r = await chat(a, body);
+    assert.equal(r.status, 400, Object.keys(body)[0]);
+    assert.ok(r.text.length < 1000);
+  }
+});
+
+test("server-side tools the provider bills apart from tokens are refused", async () => {
+  const a = account();
+  reply = (_b, res) => sendJson(res, answer({ prompt_tokens: 10, completion_tokens: 1 }));
+  const r = await chat(a, { tools: [{ type: "browser_search" }] });
+  assert.equal(r.status, 400, r.text);
+  assert.equal(r.json.error.code, "unsupported_parameter");
+  const ok = await chat(a, { tools: [{ type: "function", function: { name: "f", parameters: {} } }] });
+  assert.equal(ok.status, 200, ok.text);
+});

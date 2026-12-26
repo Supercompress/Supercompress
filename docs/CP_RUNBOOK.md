@@ -56,7 +56,7 @@ provider directly. `prompt-cache.test.js` fails if the gateway stops being cheap
 
 ## Idempotency keys
 
-One key means one request body. While the first request runs, a retry gets 409
+Send `Idempotency-Key` as a header, or `idempotency_key` in the body. One key means one request body. While the first request runs, a retry gets 409
 `idempotency_key_in_progress`. After it succeeds, a retry replays the saved answer (streamed or
 not) for 24 hours, free; a different body under the same key gets 422 `idempotency_key_reused`.
 If the first attempt failed, or its answer is no longer kept, the retry runs as a new request.
