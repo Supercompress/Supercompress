@@ -1,0 +1,170 @@
+"use strict";
+
+/**
+ * Money and abuse tests against the real HTTP server on the gateway surface, with stub OpenAI
+ * and Anthropic upstreams and an in-memory account store. Each one failed before its fix.
+ */
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const path = require("node:path");
+
+const ROOT = path.resolve(__dirname, "../..");
+const listen = (s) => new Promise((r) => s.listen(0, "127.0.0.1", () => r(s.address().port)));
+const until = async (fn, ms = 4000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return false;
+};
+const sse = (res, ...events) => {
+  if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream" });
+  for (const e of events) res.write(`data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`);
+};
+const delta = (content, extra = {}) => ({ choices: [{ index: 0, delta: { content }, ...extra }] });
+const sendJson = (res, body, status = 200) => {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+};
+const answer = (usage, content = "ok") => ({ choices: [{ message: { content }, finish_reason: "stop" }], usage });
+
+const accounts = new Map();
+const upstreamCalls = [];
+let reply;
+let billing;
+let servers = [];
+let base;
+let n = 0;
+
+/** A funded Pro account; its uid is also its API key's suffix. */
+function account(balance = 100) {
+  const uid = `u${++n}`;
+  accounts.set(uid, { sc_pro: "active", sc_credit_balance_usd: balance });
+  return { uid, spent: () => Math.round((balance - accounts.get(uid).sc_credit_balance_usd) * 1e6) / 1e6 };
+}
+
+async function chat(acct, body, { headers = {}, signal } = {}) {
+  const r = await fetch(`${base}/v1/chat/completions`, {
+    method: "POST",
+    signal,
+    headers: { "content-type": "application/json", authorization: `Bearer sc_live_${acct.uid}`, ...headers },
+    body: JSON.stringify({ model: "gpt-6-luna", messages: [{ role: "user", content: "hi" }], ...body }),
+  });
+  const text = await r.text();
+  return { status: r.status, text, json: text.startsWith("{") ? JSON.parse(text) : null };
+}
+
+before(async () => {
+  const upstream = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      const body = JSON.parse(raw);
+      upstreamCalls.push(body);
+      reply(body, res, req);
+    });
+  });
+  const port = await listen(upstream);
+  Object.assign(process.env, {
+    SC_API_SURFACE: "gateway", SC_CP_GATEWAY: "1", SC_CP_LEDGER: "1", SC_CP_TRACE: "1", SC_CP_ROUTE: "1",
+    SUPERCOMPRESS_USE_FIRESTORE: "0", SC_NEURAL_KEEP: "0", SC_CP_BILLING: "credits", SC_CP_UPSTREAM_TIMEOUT_MS: "700",
+    OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
+    ANTHROPIC_API_KEY: "sk-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
+  });
+  const ks = path.join(ROOT, "api/_lib/firebase-key-store.js");
+  require.cache[ks] = {
+    id: ks, filename: ks, loaded: true,
+    exports: { authenticateKey: async (t) => ({ ownerUid: t.slice(8), keyId: `k_${t.slice(8)}` }) },
+  };
+  const cp = require(path.join(ROOT, "api/_lib/cp-billing"));
+  billing = cp.createCreditBilling({
+    env: { SC_CP_FEE_PCT: "10", SC_CP_DAILY_CAP_USD: "1000" },
+    claimsLedger: () => true,
+    getClaims: async (uid) => ({ ...accounts.get(uid) }),
+    patchClaims: async (uid, mutate) => {
+      accounts.set(uid, mutate({ ...accounts.get(uid) }));
+      return accounts.get(uid);
+    },
+  });
+  cp.processCreditBilling = () => billing;
+  const server = require(path.join(ROOT, "services/api/server")).createServer();
+  // One client address for the whole file must not meet the per-address limit.
+  server.prependListener("request", (req) => (req.headers["x-forwarded-for"] = `10.0.0.${n}`));
+  base = `http://127.0.0.1:${await listen(server)}`;
+  servers = [upstream, server];
+});
+
+after(() => {
+  for (const s of servers) {
+    s.closeAllConnections();
+    s.close();
+  }
+});
+
+test("a 200 that carries an error is a failed call, not an empty answer at the worst-case price", async () => {
+  for (const [model, body] of [
+    ["gpt-6-astra", { error: { message: "backend overloaded", code: 502 } }],
+    ["claude-opus-5-5", { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }],
+  ]) {
+    const a = account();
+    reply = (_b, res) => sendJson(res, body);
+    const r = await chat(a, { model });
+    assert.equal(a.spent(), 0, model);
+    assert.equal(r.status, 502, r.text);
+    assert.equal(billing.outstanding(a.uid), 0);
+  }
+});
+
+test("an empty answer with no usage is charged for the prompt, not for max_tokens of output", async () => {
+  const a = account();
+  reply = (_b, res) => {
+    sse(res, { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }, "[DONE]");
+    res.end();
+  };
+  await chat(a, { model: "gpt-6-astra", stream: true });
+  await until(() => a.spent() > 0, 300);
+  assert.ok(a.spent() < 0.001, `charged $${a.spent()}`);
+});
+
+test("usage that leaves out one side is filled in from what was sent and received", async () => {
+  const a = account();
+  const long = "word ".repeat(4000); // about 5,000 tokens
+  reply = (_b, res) => sendJson(res, answer({ prompt_tokens: 5000, completion_tokens: 0 }, long));
+  await chat(a, { model: "gpt-6-astra" });
+  // 5,000 in at $10/M + 5,000 out at $50/M + 10%
+  assert.ok(a.spent() > 0.3, `charged $${a.spent()}`);
+
+  const b = account();
+  reply = (_b, res) => sendJson(res, answer({ completion_tokens: 10 }));
+  await chat(b, { model: "gpt-6-astra", messages: [{ role: "user", content: long }] });
+  assert.ok(b.spent() > 0.05, `charged $${b.spent()}`);
+});
+
+test("reasoning tokens a provider counts only in total_tokens are charged as output", async () => {
+  const a = account();
+  // The shape xAI and Google's OpenAI endpoint use: 100 + 10 is 110, and 890 were thoughts.
+  reply = (_b, res) => sendJson(res, answer({ prompt_tokens: 100, completion_tokens: 10, total_tokens: 1000 }));
+  const r = await chat(a, { model: "gpt-6-astra" });
+  assert.equal(r.json.usage.completion_tokens, 900);
+  assert.equal(a.spent(), 0.0506); // (100 x $10 + 900 x $50) / 1M + 10%
+});
+
+test("null counts in Anthropic's last usage event do not erase the first event's", async () => {
+  const a = account();
+  reply = (_b, res) => {
+    sse(
+      res,
+      { type: "message_start", message: { usage: { input_tokens: 10_000, cache_read_input_tokens: 0, output_tokens: 1 } } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { input_tokens: null, cache_read_input_tokens: null, output_tokens: 5 } },
+      { type: "message_stop" }
+    );
+    res.end();
+  };
+  await chat(a, { model: "claude-opus-5-5", stream: true });
+  await until(() => a.spent() > 0);
+  assert.equal(a.spent(), 0.04411);
+});

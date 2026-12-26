@@ -1,7 +1,7 @@
 "use strict";
 
-const { iterateSseData, providerError } = require("./sse");
-const { fetchUpstream, abortError, upstreamHttpError, truncatedStreamError } = require("./upstream");
+const { iterateSseData } = require("./sse");
+const { fetchUpstream, abortError, inBandError, upstreamHttpError, truncatedStreamError } = require("./upstream");
 
 const DEFAULT_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -310,11 +310,7 @@ function createAnthropicProvider(options = {}) {
               continue;
             }
             const type = json.type;
-            if (type === "error") {
-              const err = providerError(json.error?.message || "anthropic_stream_error", 502, json);
-              err.code = "upstream_stream_error";
-              throw err;
-            }
+            if (type === "error") throw inBandError("anthropic", json);
             if (type === "message_start" && json.message?.usage) {
               rawUsage = { ...json.message.usage };
             } else if (type === "content_block_start" && json.content_block?.type === "tool_use") {
@@ -345,7 +341,8 @@ function createAnthropicProvider(options = {}) {
                 yield { tool_calls: [{ index: idx, function: { arguments: frag } }] };
               }
             } else if (type === "message_delta") {
-              if (json.usage) rawUsage = { ...rawUsage, ...json.usage };
+              // Counts it does not repeat arrive as null: keep the ones from message_start.
+              for (const [k, v] of Object.entries(json.usage || {})) if (v != null) rawUsage[k] = v;
               if (json.delta?.stop_reason) {
                 ended = true;
                 ctx.provider_result.finish_reason = mapStopReason(json.delta.stop_reason);
@@ -390,6 +387,7 @@ function createAnthropicProvider(options = {}) {
     } finally {
       done();
     }
+    if (json.type === "error") throw inBandError("anthropic", json);
     const toolCalls = extractToolCalls(json);
     ctx.provider_result = {
       model: json.model || body.model,

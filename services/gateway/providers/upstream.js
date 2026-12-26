@@ -104,6 +104,13 @@ function upstreamHttpError(name, status, body) {
   return err;
 }
 
+/** An error sent in the body of a 200, streamed or not: the call failed. */
+function inBandError(name, body) {
+  const err = upstreamHttpError(name, 502, body);
+  if (err.code === "provider_error") err.code = "upstream_stream_error";
+  return err;
+}
+
 /** The provider closed the stream without an end marker: the answer is cut off, not finished. */
 function truncatedStreamError(name) {
   const err = providerError(`${name}_stream_truncated`, 502);
@@ -111,4 +118,4 @@ function truncatedStreamError(name) {
   return err;
 }
 
-module.exports = { truncatedStreamError, fetchUpstream, abortError, upstreamHttpError, upstreamTimeoutMs, DEFAULT_TIMEOUT_MS };
+module.exports = { inBandError, truncatedStreamError, fetchUpstream, abortError, upstreamHttpError, upstreamTimeoutMs, DEFAULT_TIMEOUT_MS };

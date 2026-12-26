@@ -237,8 +237,9 @@ function buildRequestObs(ctx = {}, opts = {}) {
     : null;
 
   const pr = ctx.provider_result || {};
-  let usage = pr.usage ? { ...pr.usage } : null;
-  let usageEstimated = false;
+  // billed_usage: the charge had to fill in counts the provider left out.
+  let usage = ctx.billed_usage ? { ...ctx.billed_usage } : pr.usage ? { ...pr.usage } : null;
+  let usageEstimated = Boolean(ctx.billed_usage);
   const streamedEarlyEnd = ctx.stream_cancelled || ctx.stream_error;
   if (ctx.stream_chars > 0 || streamedEarlyEnd) {
     // The stream ended (client disconnect / upstream error) before the provider reported

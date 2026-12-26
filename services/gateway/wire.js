@@ -31,7 +31,6 @@ const {
   isRetryableProviderError,
   normalizeCatalog,
   priceUsage,
-  priceUsd,
   maxPriceUsd,
 } = require("../../packages/control-plane");
 const { computeRouteEconomics, attachEconomicsToTrace } = require("../../packages/control-plane/economics");
@@ -344,7 +343,7 @@ function createWiredGateway(options = {}) {
       catalog,
       requested,
       routed: ctx.model_routed,
-      usage: ctx.provider_result?.usage || {},
+      usage: ctx.billed_usage || ctx.provider_result?.usage || {},
       tokensSaved: ctx.compress_result?.tokens_saved,
       tokensSavedNew: ctx.compress_result?.tokens_saved_new,
     });
@@ -1167,14 +1166,19 @@ function createWiredGateway(options = {}) {
       let actual = ctx.actual_usd != null ? Number(ctx.actual_usd) : null;
       if (actual == null) {
         const entry = catalog.get?.(ctx.model_routed);
-        if (entry && (usage.input_tokens || usage.output_tokens)) {
-          actual = priceUsage(entry, usage);
-        } else if (entry && outputChars(ctx) > 0) {
-          // The provider answered but reported no usage: price what was sent and received.
-          // The routed estimate assumes max_tokens of output, thousands of times too much.
-          actual = priceUsd(entry, ctx.input_tokens_sent_est || 0, Math.ceil(outputChars(ctx) / 4));
+        if (entry) {
+          // A side the provider did not report is priced from what was sent and received. The
+          // routed estimate assumes max_tokens of output, thousands of times too much.
+          if (!(usage.input_tokens > 0) || !(usage.output_tokens > 0)) {
+            ctx.billed_usage = {
+              ...usage,
+              input_tokens: usage.input_tokens > 0 ? usage.input_tokens : ctx.input_tokens_sent_est || 0,
+              output_tokens: usage.output_tokens > 0 ? usage.output_tokens : Math.ceil(outputChars(ctx) / 4),
+            };
+          }
+          actual = priceUsage(entry, ctx.billed_usage || usage);
         } else {
-          // Nothing to measure: fall back to the routed estimate.
+          // Not in the catalog, so there is no price: fall back to the routed estimate.
           actual = Number(ctx.route_decision?.estimated_usd) || Number(ctx.reservation?.amount_usd) || 0;
         }
       }

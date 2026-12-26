@@ -1,7 +1,7 @@
 "use strict";
 
-const { iterateSseData, providerError } = require("./sse");
-const { fetchUpstream, abortError, upstreamHttpError, truncatedStreamError } = require("./upstream");
+const { iterateSseData } = require("./sse");
+const { fetchUpstream, abortError, inBandError, upstreamHttpError, truncatedStreamError } = require("./upstream");
 
 const DEFAULT_URL = "https://api.openai.com/v1/chat/completions";
 
@@ -70,9 +70,12 @@ function mapUsage(u) {
   // DeepSeek reports cache hits at the top level.
   const cached = u.prompt_tokens_details?.cached_tokens ?? u.prompt_cache_hit_tokens;
   const written = u.prompt_tokens_details?.cache_write_tokens;
+  const input = u.prompt_tokens ?? u.input_tokens ?? 0;
+  const output = u.completion_tokens ?? u.output_tokens ?? 0;
   return {
-    input_tokens: u.prompt_tokens ?? u.input_tokens ?? 0,
-    output_tokens: u.completion_tokens ?? u.output_tokens ?? 0,
+    input_tokens: input,
+    // xAI and Google leave reasoning out of completion_tokens and count it only in the total.
+    output_tokens: input > 0 ? Math.max(output, (Number(u.total_tokens) || 0) - input) : output,
     ...(cached ? { cached_input_tokens: cached } : {}),
     ...(written ? { cache_write_tokens: written } : {}),
   };
@@ -162,11 +165,7 @@ function createOpenAIProvider(options = {}) {
             } catch {
               continue;
             }
-            if (json.error) {
-              const err = providerError(json.error.message || `${name}_stream_error`, 502, json);
-              err.code = "upstream_stream_error";
-              throw err;
-            }
+            if (json.error) throw inBandError(name, json);
             const choice = json.choices?.[0];
             const delta = choice?.delta || {};
             const out = {};
@@ -223,6 +222,7 @@ function createOpenAIProvider(options = {}) {
     } finally {
       done();
     }
+    if (json.error) throw inBandError(name, json);
     const choice = json.choices?.[0] || {};
     const toolCalls = Array.isArray(choice.message?.tool_calls) ? choice.message.tool_calls : null;
     ctx.provider_result = {
