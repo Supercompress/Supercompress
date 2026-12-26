@@ -113,6 +113,8 @@ function createCreditBilling(deps = {}) {
   const holds = new Map();
   /** Charges landed per account, to spot one that lands while claims are being read. */
   const settledUsd = new Map();
+  /** Each account's newest charge here. Its tag stays in the claims until the next one. */
+  const newest = new Map();
   /** Settles waiting to be retried: hold id → run now. */
   const waiting = new Map();
   /** Retries that have started and not finished. */
@@ -291,12 +293,17 @@ function createCreditBilling(deps = {}) {
     const tag = tagOf(id);
     let charged = 0;
     const today = dayKey();
+    const last = newest.get(h.uid);
+    let lost = false;
     await patchClaims(h.uid, (live) => {
       const tags = Array.isArray(live.sc_cp_day?.t) ? live.sc_cp_day.t : [];
       if (tags.includes(tag)) {
         charged = h.charged_usd;
         return live;
       }
+      // Claims have no conditional writes: the API app can write back a copy it read before our
+      // last charge, which undoes it.
+      lost = Boolean(last) && !tags.includes(last.tag);
       const balance = Number(live.sc_credit_balance_usd) || 0;
       const open = new Set([...holds.keys()].map(tagOf));
       h.charged_usd = charged = roundUsd(Math.min(want, Math.max(0, balance)));
@@ -308,6 +315,8 @@ function createCreditBilling(deps = {}) {
       };
     });
     holds.delete(id);
+    if (lost) console.error("[cp] charge overwritten", last.request_id, `usd=${last.usd}`);
+    newest.set(h.uid, { tag, usd: charged, request_id: h.request_id || id });
     // Another process spent the balance after the hold was placed (compression on the API app).
     if (h.short_usd > 0) console.error("[cp] charge short", h.request_id || id, `usd=${want}`, `charged=${charged}`);
     settledUsd.set(h.uid, (settledUsd.get(h.uid) || 0) + charged);

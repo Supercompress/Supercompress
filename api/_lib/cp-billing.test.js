@@ -259,3 +259,21 @@ it("a charge for a deleted account is given up", async (t) => {
   await assert.rejects(b.settle(h.id, 1));
   assert.equal(b.outstanding("u1"), 0);
 });
+
+it("a charge another process wrote over is logged at the account's next charge", async (t) => {
+  const errors = [];
+  t.mock.method(console, "error", (...x) => errors.push(x.join(" ")));
+  const acct = fakeAccount({ sc_credit_balance_usd: 10 });
+  const b = createCreditBilling(acct.deps);
+  const spend = async (request_id) => b.settle((await b.hold("u1", 1)).id, 1, { request_id });
+  await spend("req_1");
+  await spend("req_2");
+  const stale = { ...acct.state.claims };
+  await spend("req_3");
+  acct.state.claims = { ...stale, sc_usage: { requests: 1 } }; // the API app read before, wrote after
+  assert.deepEqual(errors, []);
+  await spend("req_4");
+  await spend("req_5");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /charge overwritten req_3 usd=1/);
+});

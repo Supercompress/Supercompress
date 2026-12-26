@@ -175,7 +175,8 @@ model_routed, provider, status, usd, tokens_saved, ms, err}`; no prompts, comple
 is retried in the background (5s, 30s, 2min) with the hold kept, and logs
 `[cp] settle recovered`. Reconcile by hand only for `[cp] settle abandoned`; use the log line's
 `usd`. A process that crashes loses its waiting retries, so also check a `settle failed` with no `recovered` or
-`abandoned` line after it.
+`abandoned` line after it. `[cp] charge overwritten <request_id> usd=…` means the API app wrote the
+account's claims at the same moment and undid that charge; it is noticed at the account's next charge.
 
 ## Rollback
 
