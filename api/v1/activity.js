@@ -163,15 +163,16 @@ module.exports.limits = async function limits(req, res) {
   const cap = raw === null ? null : Math.round(raw * 100) / 100;
   try {
     const store = billing.processCreditBilling();
-    const max = billing.maxDailyCapUsd(await store.claims(uid));
+    const claims = await store.claims(uid);
+    const max = billing.maxDailyCapUsd(claims);
     if (cap !== null && cap > max) return fail(res, 400, `The highest daily cap on this account is $${max}.`, "cap_too_high");
-    const claims = await store.patch(uid, (live) => {
+    const record = await store.patchRecord(uid, (live) => {
       const next = { ...live };
       if (cap === null) delete next.sc_cp_cap;
       else next.sc_cp_cap = cap;
       return next;
     });
-    return json(res, 200, { object: "limits", budget: budgetView(claims) }, { "Cache-Control": "private, no-store" });
+    return json(res, 200, { object: "limits", budget: budgetView({ ...claims, sc_cp_cap: record.sc_cp_cap }) }, { "Cache-Control": "private, no-store" });
   } catch (err) {
     console.error("[cp] limits update failed", err?.code || err?.message);
     return fail(res, 503, "Could not save the limit. Retry shortly.", "billing_unavailable");

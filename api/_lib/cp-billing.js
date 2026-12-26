@@ -7,8 +7,9 @@
  *   hold(uid, usd)    — before the provider call; fails 402 when the account has no credit
  *                       or has reached its daily cap. Holds are tracked in-process so
  *                       concurrent requests cannot spend the same dollars twice.
- *   settle(id, usd)   — after the response; debits min(actual, hold, remaining balance) from
- *                       sc_credit_balance_usd and adds it to today's spend (sc_cp_day).
+ *   settle(id, usd)   — after the response; adds min(actual, hold, remaining balance) to the
+ *                       account's gateway spend record (gateway-spend.js). The gateway never
+ *                       writes the account's own claims, which hold its credit.
  *   release(id)       — on any failure before settle; nothing is charged.
  *
  * Callers pass provider list prices. The account pays list price plus the gateway fee
@@ -25,6 +26,7 @@
  */
 
 const crypto = require("crypto");
+const gatewaySpend = require("./gateway-spend");
 
 const DEFAULT_DAILY_CAP_USD = 25;
 const DEFAULT_FEE_PCT = 10;
@@ -88,8 +90,10 @@ function daySpendUsd(claims, today = dayKey()) {
 
 /**
  * @param {object} [deps]
- * @param {(uid: string) => Promise<object>} [deps.getClaims]
- * @param {(uid: string, mutator: (claims: object) => object) => Promise<object>} [deps.patchClaims]
+ * @param {(uid: string) => Promise<object>} [deps.getClaims] — the account's claims with the
+ *   spendable balance, plus the gateway record's fields
+ * @param {(uid: string, mutator: (record: object) => object) => Promise<object>} [deps.patchRecord]
+ *   — changes the gateway record, never the account's claims
  * @param {() => boolean} [deps.claimsLedger] — true when claims are the billing source of truth
  * @param {object} [deps.env]
  */
@@ -98,15 +102,15 @@ function createCreditBilling(deps = {}) {
   const getClaims =
     deps.getClaims ||
     (async (uid) => {
-      const { initFirebaseAdmin } = require("./auth");
-      if (!initFirebaseAdmin()) throw billingErr("billing_unavailable", "Billing unavailable", 503);
-      const admin = require("firebase-admin");
-      const user = await admin.auth().getUser(uid);
-      return user.customClaims || {};
+      const { claims, record } = await gatewaySpend.readAccount(uid);
+      return {
+        ...gatewaySpend.applyGatewaySpend(claims, record),
+        sc_cp_spent_usd: gatewaySpend.spentUsd(record),
+        sc_cp_day: record.sc_cp_day,
+        sc_cp_cap: record.sc_cp_cap,
+      };
     });
-  const patchClaims =
-    deps.patchClaims ||
-    ((uid, mutator) => require("./billing-ledger").patchUserClaims(uid, mutator));
+  const patchRecord = deps.patchRecord || gatewaySpend.patchGatewayRecord;
   const claimsLedger =
     deps.claimsLedger || (() => require("./firebase-off").skipFirestore());
 
@@ -284,7 +288,7 @@ function createCreditBilling(deps = {}) {
   }
 
   /**
-   * Debit the balance and add to today's spend; returns what was actually charged. Safe to
+   * Add to the account's gateway spend; returns what was actually charged. Safe to
    * repeat: the charge's tag is written with the day's spend (sc_cp_day.t), and a charge whose
    * tag is already there is not applied again. A tag is kept until its hold is gone, which is
    * when the charge is confirmed or given up, so later charges cannot push it out.
@@ -293,24 +297,27 @@ function createCreditBilling(deps = {}) {
     const tag = tagOf(id);
     let charged = 0;
     const today = dayKey();
-    const last = newest.get(h.uid);
+    let last;
     let lost = false;
-    await patchClaims(h.uid, (live) => {
+    const view = await getClaims(h.uid);
+    const credit = (Number(view.sc_credit_balance_usd) || 0) + gatewaySpend.spentUsd(view);
+    await patchRecord(h.uid, (live) => {
       const tags = Array.isArray(live.sc_cp_day?.t) ? live.sc_cp_day.t : [];
       if (tags.includes(tag)) {
         charged = h.charged_usd;
         return live;
       }
-      // Claims have no conditional writes: the API app can write back a copy it read before our
-      // last charge, which undoes it.
+      // Claims have no conditional writes: a second gateway process could write back a copy it
+      // read before our last charge, which undoes it. So could deleting the record.
+      last = newest.get(h.uid);
       lost = Boolean(last) && !tags.includes(last.tag);
-      const balance = Number(live.sc_credit_balance_usd) || 0;
+      const spent = gatewaySpend.spentUsd(live);
       const open = new Set([...holds.keys()].map(tagOf));
-      h.charged_usd = charged = roundUsd(Math.min(want, Math.max(0, balance)));
+      h.charged_usd = charged = roundUsd(Math.min(want, Math.max(0, credit - spent)));
       h.short_usd = roundUsd(want - charged);
       return {
         ...live,
-        sc_credit_balance_usd: roundUsd(balance - charged),
+        sc_cp_spent_usd: roundUsd(spent + charged),
         sc_cp_day: { d: today, u: roundUsd(daySpendUsd(live, today) + charged), t: [...tags.filter((t) => open.has(t)), tag] },
       };
     });
@@ -328,7 +335,7 @@ function createCreditBilling(deps = {}) {
     if (!holds.get(id)?.settling) holds.delete(id);
   }
 
-  return { hold, settle, release, drain, outstanding, claims: getClaims, patch: patchClaims, _holds: holds };
+  return { hold, settle, release, drain, outstanding, claims: getClaims, patchRecord, _holds: holds };
 }
 
 let _billing = null;

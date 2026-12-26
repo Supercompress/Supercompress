@@ -145,6 +145,38 @@ const heavyClaims = () => ({
     assert.strictEqual(before, 20, "two $10 top-ups without retired first-pay promotion");
   }
 
+  // A charge that lands between the credit and the plan write is not undone by that write.
+  {
+    const { applyCreditTopUp } = require("./credit-topup");
+    const { patchUserClaims } = require("./billing-ledger");
+    const uid = "uid_charge_mid_topup";
+    users.set(uid, { sc_plan: "payg", sc_credit_balance_usd: 5 });
+    const session = {
+      id: "cs_live_MID", payment_intent: "pi_MID", customer: "cus_TEST00000000", payment_status: "paid", status: "complete",
+      amount_total: 1000, currency: "usd", created: 1791000000,
+      metadata: { user_id: uid, kind: "credit_topup", credit_usd: "10", auto_recharge: "false", plan_id: "payg" },
+    };
+    const real = fakeAdmin.auth;
+    let charge = null;
+    fakeAdmin.auth = () => {
+      const auth = real();
+      return {
+        ...auth,
+        setCustomUserClaims: async (id, claims) => {
+          await auth.setCustomUserClaims(id, claims);
+          if (!charge && claims.sc_credited_sessions?.includes(session.id)) {
+            charge = patchUserClaims(uid, (live) => ({ ...live, sc_credit_balance_usd: live.sc_credit_balance_usd - 1 }));
+          }
+        },
+      };
+    };
+    await applyCreditTopUp(clone(session));
+    await charge;
+    fakeAdmin.auth = real;
+    assert.strictEqual(users.get(uid).sc_credit_balance_usd, 14, "$5 + $10 - $1");
+    assert.deepStrictEqual(users.get(uid).sc_credited_sessions, [session.id]);
+  }
+
   console.log("billing-overcredit.test.js: ok");
 })().catch((err) => {
   console.error(err);

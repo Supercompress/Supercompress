@@ -2,6 +2,7 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { patchView } = require("./cp-billing.fixture");
 const { createCreditBilling } = require("./cp-billing");
 
 // Existing gateway tests run as a live Pro account with the fee off (SC_CP_FEE_PCT=0);
@@ -15,8 +16,8 @@ function fakeAccount(claims, { pro = true, env = { SC_CP_FEE_PCT: "0" } } = {}) 
       env,
       claimsLedger: () => true,
       getClaims: async () => ({ ...state.claims }),
-      patchClaims: async (_uid, mutator) => {
-        state.claims = mutator({ ...state.claims });
+      patchRecord: async (_uid, mutator) => {
+        state.claims = patchView(state.claims, mutator);
         return state.claims;
       },
     },
@@ -235,9 +236,9 @@ it("a charge is never more than its hold, and a shortfall is logged", async (t) 
 it("a charge that fails on a network or server error is retried, not dropped", async () => {
   for (const code of ["app/network-error", "auth/internal-error", undefined]) {
     const acct = fakeAccount({ sc_credit_balance_usd: 10 });
-    const write = acct.deps.patchClaims;
+    const write = acct.deps.patchRecord;
     let fails = 1;
-    acct.deps.patchClaims = async (...a) => {
+    acct.deps.patchRecord = async (...a) => {
       if (fails-- > 0) throw Object.assign(new Error("socket hang up"), { code });
       return write(...a);
     };
@@ -253,7 +254,7 @@ it("a charge that fails on a network or server error is retried, not dropped", a
 it("a charge for a deleted account is given up", async (t) => {
   t.mock.method(console, "error", () => {});
   const acct = fakeAccount({ sc_credit_balance_usd: 10 });
-  acct.deps.patchClaims = async () => { throw Object.assign(new Error("gone"), { code: "auth/user-not-found" }); };
+  acct.deps.patchRecord = async () => { throw Object.assign(new Error("gone"), { code: "auth/user-not-found" }); };
   const b = createCreditBilling(acct.deps);
   const h = await b.hold("u1", 1);
   await assert.rejects(b.settle(h.id, 1));

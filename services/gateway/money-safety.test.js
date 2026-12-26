@@ -7,6 +7,7 @@
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { patchView } = require("../../api/_lib/cp-billing.fixture");
 const http = require("node:http");
 const path = require("node:path");
 
@@ -86,8 +87,8 @@ before(async () => {
     env: { SC_CP_FEE_PCT: "10", SC_CP_DAILY_CAP_USD: "1000" },
     claimsLedger: () => true,
     getClaims: async (uid) => ({ ...accounts.get(uid) }),
-    patchClaims: async (uid, mutate) => {
-      accounts.set(uid, mutate({ ...accounts.get(uid) }));
+    patchRecord: async (uid, mutate) => {
+      accounts.set(uid, patchView(accounts.get(uid), mutate));
       return accounts.get(uid);
     },
   });

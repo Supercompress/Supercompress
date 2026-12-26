@@ -4,6 +4,7 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { patchView } = require("../../api/_lib/cp-billing.fixture");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -39,7 +40,7 @@ function setup(fetchImpl, { patch, retryDelaysMs, ...options } = {}) {
     retryDelaysMs,
     claimsLedger: () => true,
     getClaims: async () => state.claims,
-    patchClaims: patch ? (uid, m) => patch(state, m) : async (_uid, m) => (state.claims = m(state.claims)),
+    patchRecord: patch ? (uid, m) => patch(state, m) : async (_uid, m) => (state.claims = patchView(state.claims, m)),
   });
   const gw = createWiredGateway({
     billing,
@@ -194,7 +195,7 @@ describe("billing", () => {
       retryDelaysMs: [20],
       patch: async (state, m) => {
         if (++writes === 1) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
-        state.claims = m(state.claims);
+        state.claims = patchView(state.claims, m);
       },
     });
     await s.gw.handleChatCompletions(body(), AUTH);
@@ -212,7 +213,7 @@ describe("billing", () => {
     const s = setup(async () => ok(), {
       retryDelaysMs: [10],
       patch: async (state, m) => {
-        state.claims = m(state.claims);
+        state.claims = patchView(state.claims, m);
         if (++writes === 1) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
       },
     });
@@ -229,7 +230,7 @@ describe("billing", () => {
     const s = setup(async () => ok(), {
       retryDelaysMs: [60_000],
       patch: async (state, m) => {
-        state.claims = m(state.claims);
+        state.claims = patchView(state.claims, m);
         if (failNext) { failNext = false; throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" }); }
       },
     });
@@ -246,7 +247,7 @@ describe("billing", () => {
       retryDelaysMs: [60_000],
       patch: async (state, m) => {
         if (failing) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
-        state.claims = m(state.claims);
+        state.claims = patchView(state.claims, m);
       },
     });
     for (let i = 0; i < 5; i++) assert.ok((await s.gw.handleChatCompletions(body(), AUTH)).openai);
@@ -263,7 +264,7 @@ describe("billing", () => {
       patch: async (state, m) => {
         if (++writes === 1) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
         await tick(50);
-        state.claims = m(state.claims);
+        state.claims = patchView(state.claims, m);
       },
     });
     await s.gw.handleChatCompletions(body(), AUTH);
@@ -287,7 +288,7 @@ describe("billing", () => {
       retryDelaysMs: [60_000],
       patch: async (state, m) => {
         if (++writes === 1) throw Object.assign(new Error("conflict"), { code: "claims_patch_conflict" });
-        state.claims = m(state.claims);
+        state.claims = patchView(state.claims, m);
       },
     });
     await s.gw.handleChatCompletions(body(), AUTH);
@@ -464,7 +465,7 @@ describe("audit follow-up", () => {
       env: { SC_CP_FEE_PCT: "0" },
       claimsLedger: () => true,
       getClaims: async () => { await onRead(); return claims; },
-      patchClaims: async (_uid, m) => (claims = m(claims)),
+      patchRecord: async (_uid, m) => (claims = patchView(claims, m)),
     });
     const first = await billing.hold("o", 3);
     onRead = async () => { onRead = async () => {}; await billing.settle(first.id, 3); };
@@ -488,7 +489,7 @@ describe("audit follow-up", () => {
         retryDelaysMs: [60_000],
         claimsLedger: () => true,
         getClaims: async () => claims,
-        patchClaims: async (_uid, m) => { if (++writes === 1) throw conflict(); claims = m(claims); },
+        patchRecord: async (_uid, m) => { if (++writes === 1) throw conflict(); claims = patchView(claims, m); },
       });
       const h = await billing.hold("o", 1);
       const on_recovered = async () => { await tick(20); if (broken) throw conflict(); saved = true; };
@@ -539,7 +540,7 @@ describe("audit follow-up", () => {
     let writes = 0;
     const s = setup(async () => ok(), {
       retryDelaysMs: [60_000],
-      patch: async (state, m) => { if (++writes === 1) throw conflict(); state.claims = m(state.claims); },
+      patch: async (state, m) => { if (++writes === 1) throw conflict(); state.claims = patchView(state.claims, m); },
     });
     s.gw.ledger.flush = async () => { flushes++; };
     await s.gw.handleChatCompletions(body(), AUTH);

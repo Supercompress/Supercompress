@@ -15,6 +15,7 @@
 const crypto = require("crypto");
 const { initFirebaseAdmin } = require("./auth");
 const { bumpPackedDays, dayKey } = require("./usage-days");
+const { applyGatewaySpend, isGatewayUid, readGatewayRecord, withGatewaySpend } = require("./gateway-spend");
 const {
   FREE_TOKENS_PER_MONTH,
   USD_PER_MILLION,
@@ -579,6 +580,11 @@ function claimsRetryDelay(attempt) {
 const CLAIMS_THROTTLED = /too fast|quota|rate/i;
 
 function patchUserClaims(uid, mutator, opts = {}) {
+  // The account's credit is on its claims, and the API app writes them. The gateway is another
+  // process: a write from here could undo a top-up, so it may only write its own records.
+  if (process.env.SC_API_SURFACE === "gateway" && !isGatewayUid(uid)) {
+    return Promise.reject(new Error("The gateway must not write account claims"));
+  }
   return withClaimsLock(uid, () => patchUserClaimsUnlocked(uid, mutator, opts));
 }
 
@@ -688,6 +694,9 @@ async function applyUsageAndBurnClaimsFallback({
 
   let already = false;
   try {
+    // Credit the gateway has spent is not there to burn, but only the gateway records its spend:
+    // plan against what is left, and take the burn off the stored balance.
+    const gateway = claims.sc_credit_balance_usd == null ? null : await readGatewayRecord(uid);
     const after = await patchUserClaims(
       uid,
       (live) => {
@@ -711,7 +720,7 @@ async function applyUsageAndBurnClaimsFallback({
         }
 
         const prevRev = Number(liveClaims.sc_billing_rev || 0) || 0;
-        const ledger = normalizeLedger(null, liveClaims);
+        const ledger = normalizeLedger(null, applyGatewaySpend(liveClaims, gateway));
         const planned = planUsageBurn(ledger, {
           tokensIn,
           tokensOut,
@@ -743,7 +752,9 @@ async function applyUsageAndBurnClaimsFallback({
             tokens_reported: planned.ledger.tokens_reported || 0,
             d: packed.d,
           },
-          sc_credit_balance_usd: roundUsd(microsToUsd(planned.ledger.credit_balance_micros)),
+          sc_credit_balance_usd: roundUsd(
+            Number(liveClaims.sc_credit_balance_usd || 0) - microsToUsd(planned.burned_micros)
+          ),
           sc_recent_billing: [
             {
               i: claimsRequestId(rid),
@@ -762,7 +773,7 @@ async function applyUsageAndBurnClaimsFallback({
         verify: (afterClaims) => Boolean(recentBillingRow(afterClaims.sc_recent_billing, rid)),
       }
     );
-    const liveAfter = mergeLiveClaims(after, claims);
+    const liveAfter = applyGatewaySpend(mergeLiveClaims(after, claims), gateway);
     const prior = recentBillingRow(liveAfter.sc_recent_billing, rid);
     clearClaimsPendingLease(uid, rid);
     return {
@@ -1429,8 +1440,9 @@ async function creditBalanceClaimsFallback({
         },
       }
     );
+    // The credit has landed: a failed read here must not report it as failed.
     const liveAfter = mergeLiveClaims(after, claims);
-    const ledger = normalizeLedger(null, liveAfter);
+    const ledger = normalizeLedger(null, await withGatewaySpend(uid, liveAfter).catch(() => liveAfter));
     return {
       applied: true,
       already,
