@@ -126,6 +126,8 @@ function createCreditBilling(deps = {}) {
     if (feeMode === "savings_cap") fee = Math.min(fee, Math.max(0, Number(savedUsd) || 0));
     return roundUsd(list + fee);
   }
+  /** No account left to charge, or a write that did land (claims_patch_unverified). */
+  const hopeless = (err) => ["auth/user-not-found", "claims_patch_unverified"].includes(err?.code);
   const retryDelaysMs = deps.retryDelaysMs || [5_000, 30_000, 120_000];
   const now = deps.now || Date.now;
   // A hold a crashed or abandoned request never settled stops reserving balance after this
@@ -229,9 +231,9 @@ function createCreditBilling(deps = {}) {
     try {
       return { charged_usd: await charge(id, h, want) };
     } catch (err) {
-      // A conflict or throttle passes: keep the hold and try again later. charge() is safe to
-      // repeat, so a write that landed before the conflict was reported is not charged twice.
-      if (err?.code === "claims_patch_conflict") retryLater(id, h, want, meta);
+      // A conflict, throttle or network error passes: keep the hold and try again later. charge()
+      // is safe to repeat, so a write that landed before the error is not charged twice.
+      if (!hopeless(err)) retryLater(id, h, want, meta);
       else holds.delete(id);
       throw err;
     }
@@ -261,7 +263,7 @@ function createCreditBilling(deps = {}) {
         }
         console.log("[cp] settle recovered", meta?.request_id || id, `usd=${usd}`);
       } catch (err) {
-        if (err?.code === "claims_patch_conflict") return retryLater(id, h, want, meta, attempt + 1);
+        if (!hopeless(err)) return retryLater(id, h, want, meta, attempt + 1);
         holds.delete(id);
         console.error("[cp] settle abandoned", meta?.request_id || id, `usd=${want}`, err?.code || err?.message);
       }

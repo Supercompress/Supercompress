@@ -170,10 +170,11 @@ cannot be written, the gateway logs `activity log … failed` once and keeps goi
 Every request logs one JSON line, `{"evt":"cp_chat", request_id, org, key_id, model_requested,
 model_routed, provider, status, usd, tokens_saved, ms, err}`; no prompts, completions or keys.
 `flyctl logs -a supercompress-gateway | grep cp_chat`. Settle failures log
-`[cp] settle failed <request_id>`: the response was served but the charge did not land. A
-conflicting balance write is retried in the background (5s, 30s, 2min) with the hold kept, and logs
-`[cp] settle recovered`. Reconcile by hand only for `[cp] settle abandoned`, or a `settle failed`
-whose code is not `claims_patch_conflict`; use the log line's `usd` / `list_usd`.
+`[cp] settle failed <request_id>`: the response was served but the charge did not land. It
+is retried in the background (5s, 30s, 2min) with the hold kept, and logs
+`[cp] settle recovered`. Reconcile by hand only for `[cp] settle abandoned`; use the log line's
+`usd`. A process that crashes loses its waiting retries, so also check a `settle failed` with no `recovered` or
+`abandoned` line after it.
 
 ## Rollback
 

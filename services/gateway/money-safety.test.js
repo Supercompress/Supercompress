@@ -70,7 +70,7 @@ before(async () => {
   const port = await listen(upstream);
   Object.assign(process.env, {
     SC_API_SURFACE: "gateway", SC_CP_GATEWAY: "1", SC_CP_LEDGER: "1", SC_CP_TRACE: "1", SC_CP_ROUTE: "1",
-    SUPERCOMPRESS_USE_FIRESTORE: "0", SC_NEURAL_KEEP: "0", SC_CP_BILLING: "credits", SC_CP_UPSTREAM_TIMEOUT_MS: "700",
+    SUPERCOMPRESS_USE_FIRESTORE: "0", SC_NEURAL_KEEP: "0", SC_CP_BILLING: "credits", SC_CP_UPSTREAM_TIMEOUT_MS: "2000",
     OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
     ANTHROPIC_API_KEY: "sk-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
   });

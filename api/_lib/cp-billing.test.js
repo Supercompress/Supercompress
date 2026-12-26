@@ -231,3 +231,31 @@ it("a charge is never more than its hold, and a shortfall is logged", async (t) 
   assert.equal((await b.settle(h2.id, 1, { request_id: "req_b" })).charged_usd, 0.4);
   assert.match(errors.at(-1), /charge short req_b usd=1.1 charged=0.4/);
 });
+
+it("a charge that fails on a network or server error is retried, not dropped", async () => {
+  for (const code of ["app/network-error", "auth/internal-error", undefined]) {
+    const acct = fakeAccount({ sc_credit_balance_usd: 10 });
+    const write = acct.deps.patchClaims;
+    let fails = 1;
+    acct.deps.patchClaims = async (...a) => {
+      if (fails-- > 0) throw Object.assign(new Error("socket hang up"), { code });
+      return write(...a);
+    };
+    const b = createCreditBilling({ ...acct.deps, retryDelaysMs: [60_000] });
+    const h = await b.hold("u1", 1);
+    await assert.rejects(b.settle(h.id, 1));
+    assert.equal(b.outstanding("u1"), 1, "the hold stays until the charge lands");
+    await b.drain();
+    assert.equal(acct.state.claims.sc_credit_balance_usd, 9, String(code));
+  }
+});
+
+it("a charge for a deleted account is given up", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const acct = fakeAccount({ sc_credit_balance_usd: 10 });
+  acct.deps.patchClaims = async () => { throw Object.assign(new Error("gone"), { code: "auth/user-not-found" }); };
+  const b = createCreditBilling(acct.deps);
+  const h = await b.hold("u1", 1);
+  await assert.rejects(b.settle(h.id, 1));
+  assert.equal(b.outstanding("u1"), 0);
+});
