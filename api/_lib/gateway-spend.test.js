@@ -245,7 +245,7 @@ function runTests() {
 
   test("compress, billing and usage all show and spend what the gateway left", async (t) => {
     for (const level of ["warn", "error", "log"]) t.mock.method(console, level, () => {});
-    const owner = () => ({ uid: UID, email: "a@b.co", customClaims: structuredClone(users.get(UID)) });
+    const owner = () => ({ uid: UID, email: "user@example.com", customClaims: structuredClone(users.get(UID)) });
     const stub = (rel, over) => Object.assign(require(rel), over);
     let recorded = 0;
     let recharge = { ok: false, error: "declined" };
@@ -253,7 +253,7 @@ function runTests() {
       authenticateKey: async () => ({ user: {}, owner: owner(), ownerUid: UID, keyId: "k" }),
       recordUsage: async () => (recorded++, { tokens_in: 1 }),
     });
-    stub("./auth", { verifyUser: async () => ({ uid: UID, email: "a@b.co" }) });
+    stub("./auth", { verifyUser: async () => ({ uid: UID, email: "user@example.com" }) });
     stub("./stripe", { attemptAutoRecharge: async () => recharge });
     stub("./store", {
       loadStore: async () => ({ subscriptions: { [UID]: { plan_id: "payg", status: "active" } } }),
