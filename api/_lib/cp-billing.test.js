@@ -216,3 +216,18 @@ describe("savings-capped fee (SC_CP_FEE_MODE=savings_cap)", () => {
     assert.equal((await b.settle(h.id, 1, { saved_list_usd: 0 })).charged_usd, 1.1);
   });
 });
+
+it("a charge is never more than its hold, and a shortfall is logged", async (t) => {
+  const errors = [];
+  t.mock.method(console, "error", (...x) => errors.push(x.join(" ")));
+  const acct = fakeAccount({ sc_credit_balance_usd: 10 }, { env: {} });
+  const b = createCreditBilling(acct.deps);
+  const h = await b.hold("u1", 1);
+  assert.equal((await b.settle(h.id, 5, { request_id: "req_a" })).charged_usd, h.charged_max_usd);
+  assert.match(errors.at(-1), /charge capped at hold req_a usd=5.5 held=1.1/);
+
+  const h2 = await b.hold("u1", 1);
+  acct.state.claims.sc_credit_balance_usd = 0.4; // compression spent the rest meanwhile
+  assert.equal((await b.settle(h2.id, 1, { request_id: "req_b" })).charged_usd, 0.4);
+  assert.match(errors.at(-1), /charge short req_b usd=1.1 charged=0.4/);
+});

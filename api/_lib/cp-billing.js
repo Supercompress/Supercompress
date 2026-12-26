@@ -7,7 +7,7 @@
  *   hold(uid, usd)    — before the provider call; fails 402 when the account has no credit
  *                       or has reached its daily cap. Holds are tracked in-process so
  *                       concurrent requests cannot spend the same dollars twice.
- *   settle(id, usd)   — after the response; debits min(actual, remaining balance) from
+ *   settle(id, usd)   — after the response; debits min(actual, hold, remaining balance) from
  *                       sc_credit_balance_usd and adds it to today's spend (sc_cp_day).
  *   release(id)       — on any failure before settle; nothing is charged.
  *
@@ -215,13 +215,17 @@ function createCreditBilling(deps = {}) {
   async function settle(id, actualUsd, meta = {}) {
     const h = holds.get(id);
     if (!h || h.settling) return { charged_usd: 0, already: true };
-    const want = chargeFor(actualUsd, meta?.saved_list_usd);
+    const cost = chargeFor(actualUsd, meta?.saved_list_usd);
+    // The hold is the most the caller agreed to (balance, daily cap): we absorb anything above it.
+    const want = Math.min(cost, h.amount_usd);
+    if (want < cost) console.error("[cp] charge capped at hold", meta?.request_id || id, `usd=${cost}`, `held=${want}`);
     if (!(want > 0)) {
       holds.delete(id);
       return { charged_usd: 0 };
     }
     // The hold stays until the charge lands, so the same dollars cannot be held again meanwhile.
     h.settling = true;
+    h.request_id = meta?.request_id;
     try {
       return { charged_usd: await charge(id, h, want) };
     } catch (err) {
@@ -294,6 +298,7 @@ function createCreditBilling(deps = {}) {
       const balance = Number(live.sc_credit_balance_usd) || 0;
       const open = new Set([...holds.keys()].map(tagOf));
       h.charged_usd = charged = roundUsd(Math.min(want, Math.max(0, balance)));
+      h.short_usd = roundUsd(want - charged);
       return {
         ...live,
         sc_credit_balance_usd: roundUsd(balance - charged),
@@ -301,6 +306,8 @@ function createCreditBilling(deps = {}) {
       };
     });
     holds.delete(id);
+    // Another process spent the balance after the hold was placed (compression on the API app).
+    if (h.short_usd > 0) console.error("[cp] charge short", h.request_id || id, `usd=${want}`, `charged=${charged}`);
     settledUsd.set(h.uid, (settledUsd.get(h.uid) || 0) + charged);
     return charged;
   }

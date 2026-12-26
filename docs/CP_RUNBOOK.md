@@ -19,7 +19,8 @@ Model spend comes out of the account's prepaid SuperCompress credit balance, the
    per-account `sc_cp_daily_cap_usd` claim. Today's spend is the `sc_cp_day` claim.
 3. After the response, the actual cost (catalog price × reported usage, with cache reads, cache
    writes and long-context prompts at their own rates) plus the gateway fee (`SC_CP_FEE_PCT`, default 10%) is charged, never
-   more than the remaining balance. Holds reserve list price plus the fee.
+   more than the hold or the remaining balance. What that leaves unpaid is ours, and is logged as
+   `[cp] charge capped at hold` or `[cp] charge short`. Holds reserve list price plus the fee.
 4. The new-customer bonus (`sc_first_pay_bonus_usd`) covers compression only: the gateway can
    spend only the balance above it. A balance that is all bonus gets 402 `credits_required`. Failures before
    the provider answers release the hold and charge nothing.

@@ -168,3 +168,37 @@ test("null counts in Anthropic's last usage event do not erase the first event's
   await until(() => a.spent() > 0);
   assert.equal(a.spent(), 0.04411);
 });
+
+test("a charge never exceeds the hold, and the part we absorb is logged", async (t) => {
+  const a = account();
+  const errors = [];
+  t.mock.method(console, "error", (...x) => errors.push(x.join(" ")));
+  let held;
+  reply = (_b, res) => {
+    held = billing.outstanding(a.uid);
+    sendJson(res, answer({ prompt_tokens: 500_000, completion_tokens: 10 }));
+  };
+  await chat(a, { model: "gpt-6-astra", max_tokens: 10 });
+  assert.ok(a.spent() <= held, `held $${held}, charged $${a.spent()}`);
+  assert.ok(errors.some((l) => /capped at hold/.test(l) && /req_/.test(l)), errors.join("\n"));
+});
+
+test("holds cover text that is dense in tokens, schemas and large images", async () => {
+  const cases = {
+    chinese: { messages: [{ role: "user", content: "汉".repeat(100_000) }] },
+    digits: { messages: [{ role: "user", content: "7 1,".repeat(25_000) }] },
+    schema: { response_format: { type: "json_schema", json_schema: { name: "x", schema: { description: "word ".repeat(80_000) } } } },
+    images: { messages: [{ role: "user", content: Array.from({ length: 20 }, () => ({ type: "image_url", image_url: { url: "https://example.com/a.png" } })) }] },
+    // 260K tokens by our count can be 280K by theirs, where the whole prompt costs double.
+    longContext: { messages: [{ role: "user", content: "word ".repeat(208_000) }] },
+  };
+  const tokens = { chinese: 100_000, digits: 50_000, schema: 100_000, images: 95_000, longContext: 280_000 };
+  for (const [name, body] of Object.entries(cases)) {
+    const a = account();
+    reply = (_b, res) => sendJson(res, answer({ prompt_tokens: tokens[name], completion_tokens: 1 }));
+    const r = await chat(a, { model: "gpt-6-astra", max_tokens: 1, ...body });
+    assert.equal(r.status, 200, r.text.slice(0, 200));
+    const list = (tokens[name] * (tokens[name] > 272_000 ? 20 : 10)) / 1e6;
+    assert.ok(a.spent() >= list, `${name}: provider cost $${list}, charged $${a.spent()}`);
+  }
+});

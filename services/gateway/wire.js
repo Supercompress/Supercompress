@@ -65,6 +65,47 @@ function estimateInputTokens(normalized) {
   return Math.ceil(chars / 4);
 }
 
+/** Most tokens an image can cost: high-resolution limits are about 4,800 on Claude. */
+const HOLD_TOKENS_PER_IMAGE = 5000;
+
+/**
+ * Tokens to hold money for. The 4-characters rule is an average for prose: digits, symbols and
+ * non-Latin text carry far more tokens per character, and a charge can never exceed its hold.
+ */
+function holdInputTokens(normalized) {
+  let tokens = 0;
+  const count = (value) => {
+    if (value == null) return;
+    const s = typeof value === "string" ? value : JSON.stringify(value) || "";
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c > 127) tokens += 1;
+      else if (c === 32 || (c >= 97 && c <= 122) || (c >= 65 && c <= 90)) tokens += 0.25;
+      else tokens += 0.5;
+    }
+  };
+  for (const m of normalized?.messages || []) {
+    if (Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (part?.type === "text") count(String(part.text || ""));
+        else if (part?.type === "image_url") tokens += HOLD_TOKENS_PER_IMAGE;
+        else count(part);
+      }
+    } else count(m.content);
+    count(m.tool_calls);
+  }
+  count(normalized?.tools);
+  count(normalized?.params?.response_format);
+  return Math.ceil(tokens);
+}
+
+/** The most a call can cost. Near a long-context threshold, assume the prompt crosses it. */
+function holdPriceUsd(entry, inputTokens, outputTokens) {
+  const long = Number(entry?.long_context_threshold_tokens) || 0;
+  const crosses = long && inputTokens <= long && inputTokens * 1.25 > long;
+  return maxPriceUsd(entry, crosses ? long + 1 : inputTokens, outputTokens);
+}
+
 /**
  * The model name that opts a request into routing. Any catalog model the client names is
  * served by that model (operator fallbacks only on provider failure), never swapped for a
@@ -335,7 +376,7 @@ function createWiredGateway(options = {}) {
   /** The most a call to this model can cost: the prompt as sent, all of it a cache write. */
   function worstCaseUsd(ctx, modelId) {
     const entry = catalog.get?.(modelId);
-    return entry ? maxPriceUsd(entry, ctx.input_tokens_sent_est || 0, outputLimit(ctx, modelId)) : 0;
+    return entry ? holdPriceUsd(entry, ctx.input_tokens_hold || 0, outputLimit(ctx, modelId)) : 0;
   }
 
   function actualCost(ctx, requested) {
@@ -477,7 +518,8 @@ function createWiredGateway(options = {}) {
         // Hold the worst case before compression: the requested model's price, or the most
         // expensive model routing could pick.
         const pool = requestedEntry ? [requestedEntry] : catalog.models;
-        estimated = Math.max(0, ...pool.map((m) => maxPriceUsd(m, ctx.input_tokens_est, outTok)));
+        ctx.input_tokens_hold = holdInputTokens(ctx.normalized);
+        estimated = Math.max(0, ...pool.map((m) => holdPriceUsd(m, ctx.input_tokens_hold, outTok)));
         estimated = Math.max(estimated, 0.000001);
       }
 
@@ -746,6 +788,7 @@ function createWiredGateway(options = {}) {
       const retained = estimateInputTokens(ctx.normalized);
       const original = retained + saved;
       ctx.input_tokens_sent_est = retained;
+      ctx.input_tokens_hold = holdInputTokens(ctx.normalized);
       const outTokEst =
         Number(ctx.normalized?.max_tokens) > 0 ? Number(ctx.normalized.max_tokens) : undefined;
       const liveHealth = { ...staticHealth, ...healthTracker.healthMap() };
@@ -869,7 +912,7 @@ function createWiredGateway(options = {}) {
 
       // Post-compress spend gate: stop before the provider if the call may not fit its cap.
       // The hold can be smaller than asked for (short balance, daily cap), so check it against
-      // the cache-write price too: the charge is not capped at the hold.
+      // the cache-write price too: we pay whatever the call costs above it.
       const postUsd = worstCaseUsd(ctx, decision.model);
       const cap = Number(ctx.reservation?.amount_usd ?? ctx.estimated_max_usd ?? policy.max_usd_per_request ?? Infinity);
       if (postUsd > cap + 1e-9) {
