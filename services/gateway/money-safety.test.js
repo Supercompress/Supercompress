@@ -202,3 +202,55 @@ test("holds cover text that is dense in tokens, schemas and large images", async
     assert.ok(a.spent() >= list, `${name}: provider cost $${list}, charged $${a.spent()}`);
   }
 });
+
+test("hanging up on a non-streaming call does not make it free", async () => {
+  const a = account();
+  const gone = new AbortController();
+  let upstreamAborted = false;
+  reply = (_b, res) => {
+    res.on("close", () => (upstreamAborted ||= !res.writableEnded));
+    gone.abort();
+    setTimeout(() => sendJson(res, answer({ prompt_tokens: 10_000, completion_tokens: 1000 })), 150);
+  };
+  await assert.rejects(chat(a, { model: "gpt-6-astra" }, { signal: gone.signal }));
+  assert.ok(await until(() => a.spent() > 0, 1000), "nothing charged");
+  assert.equal(a.spent(), 0.165);
+  assert.equal(upstreamAborted, false);
+});
+
+test("hanging up on a stream before its first byte still pays for the prompt", async () => {
+  const a = account();
+  const gone = new AbortController();
+  reply = (_b, res) => {
+    gone.abort();
+    setTimeout(() => sse(res, delta("a")), 150);
+  };
+  const messages = [{ role: "user", content: "word ".repeat(8000) }];
+  await assert.rejects(chat(a, { model: "gpt-6-astra", stream: true, messages }, { signal: gone.signal }));
+  assert.ok(await until(() => a.spent() > 0.1, 1000), `charged $${a.spent()}`);
+});
+
+test("a client that left is not retried on a fallback model", async () => {
+  const a = account();
+  const gone = new AbortController();
+  upstreamCalls.length = 0;
+  reply = (_b, res) => {
+    gone.abort();
+    setTimeout(() => sendJson(res, { error: { message: "busy" } }, 503), 100);
+  };
+  await assert.rejects(chat(a, { model: "auto" }, { signal: gone.signal }));
+  assert.ok(await until(() => billing.outstanding(a.uid) === 0 && upstreamCalls.length));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(upstreamCalls.length, 1);
+  assert.equal(a.spent(), 0);
+});
+
+test("a stream cut off by our time limit is charged for the text it delivered", async () => {
+  const a = account();
+  reply = (_b, res) => sse(res, delta("word ".repeat(4000))); // then silence
+  const r = await chat(a, { model: "gpt-6-astra", stream: true });
+  assert.match(r.text, /upstream_timeout/);
+  await until(() => a.spent() > 0, 500);
+  // about 5,000 output tokens at $50/M + 10%
+  assert.ok(a.spent() > 0.27 && a.spent() < 0.28, `charged $${a.spent()}`);
+});

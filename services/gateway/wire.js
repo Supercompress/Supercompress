@@ -1171,10 +1171,12 @@ function createWiredGateway(options = {}) {
       if (ctx.aborted) {
         // The client walked away mid-stream: the provider still bills every token it
         // generated, so the caller pays list price for what it used (usage seen so far,
-        // estimated where the stream ended early), never more than the hold. Upstream
-        // failures stay free: the caller got a broken answer.
+        // estimated where the stream ended early), never more than the hold. The same goes for
+        // text delivered before our own time limit cut a stream off. Upstream failures stay
+        // free: the caller got a broken answer.
+        const code = errorCode(ctx.error);
         if (
-          errorCode(ctx.error) === "client_closed_request" &&
+          (code === "client_closed_request" || (code === "upstream_timeout" && ctx.stream_chars > 0)) &&
           ctx.reservation?.id &&
           ctx.reservation.state === "held" &&
           (ctx.attempts || []).length > 0

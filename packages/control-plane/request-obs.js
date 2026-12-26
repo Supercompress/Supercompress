@@ -300,8 +300,9 @@ function buildRequestObs(ctx = {}, opts = {}) {
       usage,
       tokensSaved: compression?.tokens_saved,
       tokensSavedNew: cr.tokens_saved_new,
-      // A client cancel is charged for what it used (wire finalize); other errors are free.
-      chargedUsd: err ? (cancelled ? num(ctx.actual_usd) ?? 0 : 0) : ctx.actual_usd,
+      // A client cancel or a cut-off stream is charged for what it used (wire finalize); other
+      // errors are free.
+      chargedUsd: err ? num(ctx.actual_usd) ?? 0 : ctx.actual_usd,
       autoName,
     });
   } else {
