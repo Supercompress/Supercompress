@@ -62,6 +62,8 @@ function statusFor(error = {}) {
 
 function openAiError(res, status, message, extra = {}) {
   if (status === 429 || status === 503) res.setHeader("Retry-After", String(extra.retryAfter || 1));
+  // The first call with this key is still running: SDKs that retry a 409 wait this long.
+  if (extra.code === "idempotency_key_in_progress") res.setHeader("Retry-After", "5");
   return json(res, status, {
     error: {
       message,

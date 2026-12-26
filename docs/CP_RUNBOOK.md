@@ -56,10 +56,20 @@ provider directly. `prompt-cache.test.js` fails if the gateway stops being cheap
 
 ## Idempotency keys
 
-Send `Idempotency-Key` as a header, or `idempotency_key` in the body. One key means one request body. While the first request runs, a retry gets 409
-`idempotency_key_in_progress`. After it succeeds, a retry replays the saved answer (streamed or
-not) for 24 hours, free; a different body under the same key gets 422 `idempotency_key_reused`.
-If the first attempt failed, or its answer is no longer kept, the retry runs as a new request.
+Send `Idempotency-Key` as a header, or `idempotency_key` in the body. One key means one request body,
+per API key. What a retry with the same key gets:
+
+- **First call still running:** 409 `idempotency_key_in_progress` with `Retry-After: 5`. This ends when
+  that call does: at most the upstream timeout (290 s) for each model tried.
+- **It succeeded:** the saved answer, streamed or not, for 24 hours. The provider is not called and
+  nothing is charged. A different body under the same key gets 422 `idempotency_key_reused`.
+- **It failed** (provider error, timeout, 402, stream cut off): the key is free again, so the retry runs
+  as a new call.
+- **The client gave up waiting:** a plain call carries on, is charged, and the retry gets its answer (or
+  409 until it is ready). A stream stops, what it used is charged, and the retry is a new call.
+
+Saved answers are in memory: after a deploy or a crash, or once 1,000 newer ones are saved, a retry
+runs, and is charged, as a new call.
 
 ## How `model: "auto"` routes
 

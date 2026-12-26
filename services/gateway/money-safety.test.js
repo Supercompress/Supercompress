@@ -314,3 +314,110 @@ test("a body is read only for a valid key, and one that explodes when parsed is 
   const quoted = await chat(a, { messages: [{ role: "user", content: `"\\${"[],".repeat(300_000)}` }] });
   assert.equal(quoted.status, 200, quoted.text.slice(0, 200));
 });
+
+test("a retry with the same Idempotency-Key: running, succeeded, failed, and hung up", async () => {
+  const headers = { "idempotency-key": "k" };
+  const usage = { prompt_tokens: 10_000, completion_tokens: 0 };
+  const good = (_b, res) => sendJson(res, answer(usage));
+  const count = async (a, body, opts) => {
+    upstreamCalls.length = 0;
+    return { ...(await chat(a, body, { headers, ...opts })), calls: upstreamCalls.length };
+  };
+
+  for (const stream of [false, true]) {
+    const body = { model: "gpt-6-astra", stream };
+    const streamed = (_b, res) => {
+      sse(res, delta("ok"), { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage }, "[DONE]");
+      res.end();
+    };
+    const succeed = stream ? streamed : good;
+
+    // (a) still running: 409 that says when to come back. (b) succeeded: the same answer, free.
+    const a = account();
+    let release;
+    reply = (b, res) => (release = () => succeed(b, res));
+    const first = chat(a, body, { headers });
+    assert.ok(await until(() => release));
+    const during = await count(a, body);
+    assert.equal(during.status, 409, during.text);
+    assert.equal(during.json.error.code, "idempotency_key_in_progress");
+    assert.equal(during.calls, 0);
+    release();
+    assert.equal((await first).status, 200);
+    assert.ok(await until(() => a.spent() > 0));
+    const once = a.spent();
+    const replay = await count(a, body);
+    assert.deepEqual([replay.status, replay.calls, a.spent()], [200, 0, once]);
+    assert.match(replay.text, /"content":"ok"/);
+
+    // (c) failed at the provider, or was refused: the retry is a fresh call.
+    const c = account();
+    for (const status of [500, 400]) {
+      reply = (_b, res) => sendJson(res, { error: { message: "no" } }, status);
+      assert.ok((await count(c, body)).status >= 400);
+    }
+    reply = succeed;
+    const fresh = await count(c, body);
+    assert.deepEqual([fresh.status, fresh.calls], [200, 1]);
+    const poor = account(0);
+    assert.equal((await count(poor, body)).status, 402);
+    accounts.get(poor.uid).sc_credit_balance_usd = 100;
+    assert.equal((await count(poor, body)).status, 200);
+
+    // (c) our own time limit: a fresh call too.
+    const slow = account();
+    reply = () => {};
+    const late = await count(slow, body);
+    assert.equal(late.status, 504, late.text);
+    reply = succeed;
+    assert.deepEqual([(await count(slow, body)).status, upstreamCalls.length], [200, 1]);
+  }
+
+  // (c) the client gave up on a plain call: it finishes, and the retry gets that answer.
+  const gone = account();
+  const quit = new AbortController();
+  reply = (b, res) => {
+    quit.abort();
+    setTimeout(() => good(b, res), 100);
+  };
+  await assert.rejects(chat(gone, { model: "gpt-6-astra" }, { headers, signal: quit.signal }));
+  assert.ok(await until(() => gone.spent() > 0));
+  const spent = gone.spent();
+  const kept = await count(gone, { model: "gpt-6-astra" });
+  assert.deepEqual([kept.status, kept.calls, gone.spent()], [200, 0, spent]);
+
+  // (c) the client gave up on a stream: that stops it, so the retry is a fresh call.
+  const cut = account();
+  const quit2 = new AbortController();
+  reply = (_b, res) => {
+    sse(res, delta("ok"));
+    setTimeout(() => quit2.abort(), 50);
+  };
+  await assert.rejects(chat(cut, { stream: true }, { headers, signal: quit2.signal }));
+  assert.ok(await until(() => billing.outstanding(cut.uid) === 0));
+  reply = (_b, res) => {
+    sse(res, delta("again"), { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage }, "[DONE]");
+    res.end();
+  };
+  const again = await count(cut, { stream: true });
+  assert.deepEqual([again.status, again.calls], [200, 1]);
+  assert.match(again.text, /again/);
+});
+
+test("409 for a running key says how long to wait", async () => {
+  const a = account();
+  const headers = { "idempotency-key": "w" };
+  let release;
+  reply = (_b, res) => (release = () => sendJson(res, answer({ prompt_tokens: 1, completion_tokens: 1 })));
+  const first = chat(a, {}, { headers });
+  assert.ok(await until(() => release));
+  const r = await fetch(`${base}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer sc_live_${a.uid}`, ...headers },
+    body: JSON.stringify({ model: "gpt-6-luna", messages: [{ role: "user", content: "hi" }] }),
+  });
+  assert.equal(r.status, 409);
+  assert.equal(r.headers.get("retry-after"), "5");
+  release();
+  await first;
+});
