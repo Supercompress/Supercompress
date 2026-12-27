@@ -127,8 +127,9 @@ test("an empty answer with no usage is charged for the prompt, not for max_token
     sse(res, { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }, "[DONE]");
     res.end();
   };
-  await chat(a, { model: "gpt-6-astra", stream: true });
-  await until(() => a.spent() > 0, 300);
+  assert.equal((await chat(a, { model: "gpt-6-astra", stream: true })).status, 200);
+  await until(() => a.spent() > 0, 2000);
+  assert.ok(a.spent() > 0, "the prompt is charged");
   assert.ok(a.spent() < 0.001, `charged $${a.spent()}`);
 });
 

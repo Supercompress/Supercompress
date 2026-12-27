@@ -61,6 +61,6 @@ module.exports = (req, res) => {
   if (req.query?.op === 'aiscore') return scoreWithContextDev(req, res);
   if (req.method === "OPTIONS") return json(res, 204, {});
   if (req.method !== "GET") return json(res, 405, { detail: "Method not allowed", allow: "GET" });
-  // gateway_spend: this release subtracts gateway charges from the balance. deploy-gateway.sh checks it.
-  return json(res, 200, { ok: true, service: "supercompress-vercel", gateway_spend: true });
+  // gateway_spend: this release subtracts gateway charges from the balance, on the claims ledger only. deploy-gateway.sh checks it.
+  return json(res, 200, { ok: true, service: "supercompress-vercel", gateway_spend: require("./_lib/firebase-off").skipFirestore() });
 };

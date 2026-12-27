@@ -354,7 +354,8 @@ function obsRow(rec = {}) {
     latency_ms: o.latency_ms ?? rec.latency_ms ?? null,
     retries: o.provider?.retries ?? 0,
     list_usd: o.cost?.list_usd ?? null,
-    charged_usd: o.cost?.charged_usd ?? rec.actual_usd ?? null,
+    // actual_usd first: a charge that lands on a retry updates only that.
+    charged_usd: rec.actual_usd ?? o.cost?.charged_usd ?? null,
     saved_routing_usd: o.cost?.saved_routing_usd ?? null,
     saved_compression_usd: o.cost?.saved_compression_usd ?? null,
   };

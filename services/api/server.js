@@ -5,6 +5,7 @@
 
 "use strict";
 
+const { skipFirestore } = require("../../api/_lib/firebase-off");
 const http = require("http");
 const { URL } = require("url");
 const { resolveRoute } = require("./routes");
@@ -217,8 +218,9 @@ function createServer(routeResolver = resolveRoute) {
         JSON.stringify({
           ok: true,
           service: process.env.FLY_APP_NAME ? "supercompress-fly" : "supercompress-vercel",
-          // This release subtracts gateway charges from the balance. deploy-gateway.sh checks it.
-          gateway_spend: true,
+          // This release subtracts gateway charges from the balance, on the claims ledger only.
+          // deploy-gateway.sh checks it.
+          gateway_spend: skipFirestore(),
         })
       );
       return;

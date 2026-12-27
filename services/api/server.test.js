@@ -61,6 +61,10 @@ test("Fly health identifies its runtime without changing the Vercel fallback", a
     require("node:fs").readFileSync(require("node:path").join(__dirname, "../../scripts/deploy-gateway.sh"), "utf8")
   );
   assert.ok(text.includes(wanted));
+  // The Firestore ledger does not subtract gateway spend, so the gateway must not deploy beside it.
+  process.env.SUPERCOMPRESS_USE_FIRESTORE = "1";
+  context.after(() => delete process.env.SUPERCOMPRESS_USE_FIRESTORE);
+  assert.ok(!(await (await fetch(`${await serve(context)}/health`)).text()).includes(wanted));
 });
 
 test("malformed route escapes return 400 without killing the server", async (context) => {

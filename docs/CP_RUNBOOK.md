@@ -46,6 +46,8 @@ spent. The gateway is refused if it tries to write an account's own claims.
 - **Never run an older `supercompress-api` release while the gateway is on.** Releases without
   `gateway-spend.js` do not subtract, so compression can spend credit that is gone and the dashboard shows
   too much. `deploy-gateway.sh` checks for `"gateway_spend": true` in the API's `/health`.
+- **Claims ledger only.** With `SUPERCOMPRESS_USE_FIRESTORE=1` the API does not subtract gateway spend, so
+  `/health` reports `"gateway_spend": false` and the gateway will not deploy.
 - **Run one API machine too.** Top-ups and compression charges share the account's record, and only the API
   process's own queue keeps them apart.
 
@@ -217,8 +219,10 @@ else wrote or deleted the account's `sc_gw_` record (a second gateway machine, o
 ## Rollback
 
 - Bad API release after the gateway launched: roll back only to a release whose `/health` says
-  `"gateway_spend": true`. To go further back, turn the gateway off and first take each account's
-  `sc_cp_spent_usd` off its `sc_credit_balance_usd`.
+  `"gateway_spend": true`. To go further back, turn the gateway off and wait for it to stop, then for
+  each account with an `sc_gw_` user: take `sc_cp_spent_usd` off the account's `sc_credit_balance_usd`, then set
+  `sc_cp_spent_usd` to 0. In that order a stop halfway shows too little credit, never too much. Leaving the old
+  spend in place would subtract it twice when a current release comes back.
 - Bad gateway release: `flyctl releases -a supercompress-gateway`, then
   `flyctl deploy -a supercompress-gateway --image <previous image>`. Holds in flight are lost
   with the old process (nothing was charged for them); settled charges are already on the gateway record.

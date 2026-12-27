@@ -6,6 +6,12 @@ const { recordToOtelSpan, exportOtelBundle, fromAttributes } = require("./otel")
 const { buildOpsInsights, buildOpsOtelExport } = require("./insights");
 
 describe("otel + ops insights", () => {
+  it("a charge that lands on a retry shows, though the call was recorded at zero", () => {
+    const row = { id: "r", actual_usd: 0.05, meta: { obs: { cost: { charged_usd: 0 } } } };
+    assert.equal(require("./request-obs").obsRow(row).charged_usd, 0.05);
+    assert.ok(JSON.stringify(buildOpsInsights([row])).includes("0.05"));
+  });
+
   const sample = [
     {
       id: "req_1",
