@@ -219,10 +219,16 @@ else wrote or deleted the account's `sc_gw_` record (a second gateway machine, o
 ## Rollback
 
 - Bad API release after the gateway launched: roll back only to a release whose `/health` says
-  `"gateway_spend": true`. To go further back, turn the gateway off and wait for it to stop, then for
-  each account with an `sc_gw_` user: take `sc_cp_spent_usd` off the account's `sc_credit_balance_usd`, then set
-  `sc_cp_spent_usd` to 0. In that order a stop halfway shows too little credit, never too much. Leaving the old
-  spend in place would subtract it twice when a current release comes back.
+  `"gateway_spend": true`. To go further back, fold gateway spend into the account balances first:
+  1. Stop `supercompress-gateway`, then `supercompress-api`, and wait for both to exit. Account writes are
+     not conditional, so a top-up or charge during the conversion would be lost. Stripe retries webhooks.
+  2. For every account with an `sc_gw_` user, save uid, credit, spend and target (credit - spend) to a private
+     file outside the repo. Finish the file before changing anything, and never regenerate it after step 3 starts.
+  3. For each row, set `sc_credit_balance_usd` to the saved target, then `sc_cp_spent_usd` to 0. Keep
+     every other claim: a claims write replaces them all. Mark the row done.
+  4. If interrupted, repeat step 3 from the same file for rows not marked done. It writes saved values rather
+     than subtracting, so repeating is safe. Do not start either app until every row is done.
+  5. Check each row reads back as target and 0, then deploy the older API release. Leave the gateway off.
 - Bad gateway release: `flyctl releases -a supercompress-gateway`, then
   `flyctl deploy -a supercompress-gateway --image <previous image>`. Holds in flight are lost
   with the old process (nothing was charged for them); settled charges are already on the gateway record.

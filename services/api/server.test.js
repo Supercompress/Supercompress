@@ -47,6 +47,12 @@ test("unknown routes are JSON 404, not marketing HTML", async (context) => {
 });
 
 test("Fly health identifies its runtime without changing the Vercel fallback", async (context) => {
+  const firestore = process.env.SUPERCOMPRESS_USE_FIRESTORE;
+  context.after(() => {
+    if (firestore === undefined) delete process.env.SUPERCOMPRESS_USE_FIRESTORE;
+    else process.env.SUPERCOMPRESS_USE_FIRESTORE = firestore;
+  });
+  delete process.env.SUPERCOMPRESS_USE_FIRESTORE;
   const previous = process.env.FLY_APP_NAME;
   context.after(() => {
     if (previous === undefined) delete process.env.FLY_APP_NAME;
@@ -63,7 +69,6 @@ test("Fly health identifies its runtime without changing the Vercel fallback", a
   assert.ok(text.includes(wanted));
   // The Firestore ledger does not subtract gateway spend, so the gateway must not deploy beside it.
   process.env.SUPERCOMPRESS_USE_FIRESTORE = "1";
-  context.after(() => delete process.env.SUPERCOMPRESS_USE_FIRESTORE);
   assert.ok(!(await (await fetch(`${await serve(context)}/health`)).text()).includes(wanted));
 });
 
