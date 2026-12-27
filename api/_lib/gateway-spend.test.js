@@ -211,6 +211,33 @@ function runTests() {
     assert.equal((await withGatewaySpend(UID, users.get(UID))).sc_credit_balance_usd, 10);
   });
 
+  test("credit both apps spend at the same moment is owed, and the next top-up pays it", async () => {
+    reset(1);
+    const billing = createCreditBilling({ env: { SC_CP_FEE_PCT: "0" } });
+    const { id } = await billing.hold(UID, 1);
+    // Compression checks and burns after the gateway read the credit, before its charge is written.
+    const { getUser } = fake;
+    let raced = false;
+    fake.getUser = async (uid) => {
+      if (uid === `sc_gw_${UID}` && !raced) {
+        raced = true;
+        await burn(1_000_000, "race");
+      }
+      return getUser(uid);
+    };
+    try {
+      assert.equal((await billing.settle(id, 1)).charged_usd, 1);
+    } finally {
+      fake.getUser = getUser;
+    }
+    assert.ok(raced);
+    assert.equal(users.get(UID).sc_credit_balance_usd, 0.9);
+    await assert.rejects(spend(0.01), (e) => e.code === "credits_required");
+    await assert.rejects(burn(300_000, "after"), (e) => e.code === "credits_exhausted");
+    await creditBalance({ uid: UID, creditUsd: 10, creditKey: "cs_2", claims: users.get(UID) });
+    assert.equal((await withGatewaySpend(UID, users.get(UID))).sc_credit_balance_usd, 9.9);
+  });
+
   test("an account the gateway never charged reads as it always did", async () => {
     reset(7);
     assert.equal(await withGatewaySpend(UID, users.get(UID)), users.get(UID));

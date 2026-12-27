@@ -217,6 +217,8 @@ function createServer(routeResolver = resolveRoute) {
         JSON.stringify({
           ok: true,
           service: process.env.FLY_APP_NAME ? "supercompress-fly" : "supercompress-vercel",
+          // This release subtracts gateway charges from the balance. deploy-gateway.sh checks it.
+          gateway_spend: true,
         })
       );
       return;
