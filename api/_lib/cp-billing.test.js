@@ -2,6 +2,7 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { patchView } = require("./cp-billing.fixture");
 const { createCreditBilling } = require("./cp-billing");
 
 // Existing gateway tests run as a live Pro account with the fee off (SC_CP_FEE_PCT=0);
@@ -15,8 +16,8 @@ function fakeAccount(claims, { pro = true, env = { SC_CP_FEE_PCT: "0" } } = {}) 
       env,
       claimsLedger: () => true,
       getClaims: async () => ({ ...state.claims }),
-      patchClaims: async (_uid, mutator) => {
-        state.claims = mutator({ ...state.claims });
+      patchRecord: async (_uid, mutator) => {
+        state.claims = patchView(state.claims, mutator);
         return state.claims;
       },
     },
@@ -215,4 +216,65 @@ describe("savings-capped fee (SC_CP_FEE_MODE=savings_cap)", () => {
     const h = await b.hold("u1", 1);
     assert.equal((await b.settle(h.id, 1, { saved_list_usd: 0 })).charged_usd, 1.1);
   });
+});
+
+it("a charge is never more than its hold, and a shortfall is logged", async (t) => {
+  const errors = [];
+  t.mock.method(console, "error", (...x) => errors.push(x.join(" ")));
+  const acct = fakeAccount({ sc_credit_balance_usd: 10 }, { env: {} });
+  const b = createCreditBilling(acct.deps);
+  const h = await b.hold("u1", 1);
+  assert.equal((await b.settle(h.id, 5, { request_id: "req_a" })).charged_usd, h.charged_max_usd);
+  assert.match(errors.at(-1), /charge capped at hold req_a usd=5.5 held=1.1/);
+
+  const h2 = await b.hold("u1", 1);
+  acct.state.claims.sc_credit_balance_usd = 0.4; // compression spent the rest meanwhile
+  assert.equal((await b.settle(h2.id, 1, { request_id: "req_b" })).charged_usd, 0.4);
+  assert.match(errors.at(-1), /charge short req_b usd=1.1 charged=0.4/);
+});
+
+it("a charge that fails on a network or server error is retried, not dropped", async () => {
+  for (const code of ["app/network-error", "auth/internal-error", undefined]) {
+    const acct = fakeAccount({ sc_credit_balance_usd: 10 });
+    const write = acct.deps.patchRecord;
+    let fails = 1;
+    acct.deps.patchRecord = async (...a) => {
+      if (fails-- > 0) throw Object.assign(new Error("socket hang up"), { code });
+      return write(...a);
+    };
+    const b = createCreditBilling({ ...acct.deps, retryDelaysMs: [60_000] });
+    const h = await b.hold("u1", 1);
+    await assert.rejects(b.settle(h.id, 1));
+    assert.equal(b.outstanding("u1"), 1, "the hold stays until the charge lands");
+    await b.drain();
+    assert.equal(acct.state.claims.sc_credit_balance_usd, 9, String(code));
+  }
+});
+
+it("a charge for a deleted account is given up", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const acct = fakeAccount({ sc_credit_balance_usd: 10 });
+  acct.deps.patchRecord = async () => { throw Object.assign(new Error("gone"), { code: "auth/user-not-found" }); };
+  const b = createCreditBilling(acct.deps);
+  const h = await b.hold("u1", 1);
+  await assert.rejects(b.settle(h.id, 1));
+  assert.equal(b.outstanding("u1"), 0);
+});
+
+it("a charge another process wrote over is logged at the account's next charge", async (t) => {
+  const errors = [];
+  t.mock.method(console, "error", (...x) => errors.push(x.join(" ")));
+  const acct = fakeAccount({ sc_credit_balance_usd: 10 });
+  const b = createCreditBilling(acct.deps);
+  const spend = async (request_id) => b.settle((await b.hold("u1", 1)).id, 1, { request_id });
+  await spend("req_1");
+  await spend("req_2");
+  const stale = { ...acct.state.claims };
+  await spend("req_3");
+  acct.state.claims = { ...stale, sc_usage: { requests: 1 } }; // the API app read before, wrote after
+  assert.deepEqual(errors, []);
+  await spend("req_4");
+  await spend("req_5");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /charge overwritten req_3 usd=1/);
 });

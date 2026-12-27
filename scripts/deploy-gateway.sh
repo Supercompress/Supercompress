@@ -24,6 +24,13 @@ fi
 
 bash scripts/require-clean-main.sh
 
+# An API release from before api/_lib/gateway-spend.js does not subtract gateway charges, so
+# compression would spend, and the dashboard would show, credit that is already gone.
+if ! curl -fsS --max-time 20 "${SC_API_HOST:-https://supercompress-api.fly.dev}/health" | grep -q '"gateway_spend":true'; then
+  echo "supercompress-api does not subtract gateway spend (an older release, SUPERCOMPRESS_USE_FIRESTORE=1, or no answer). Fix that first." >&2
+  exit 1
+fi
+
 FLY="${FLYCTL_BIN:-$(command -v flyctl || command -v fly || true)}"
 if [[ -z "$FLY" ]]; then
   echo "Missing Fly CLI: install flyctl before deploying." >&2

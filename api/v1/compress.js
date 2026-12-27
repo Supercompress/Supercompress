@@ -208,19 +208,18 @@ async function enforceUsageLimit(owner) {
   let balance = roundUsd(
     microsToUsd(ledger.credit_balance_micros) || claims.sc_credit_balance_usd || 0
   );
+  // Model calls through the gateway spend the same credit; its record says how much is gone.
+  if (balance > 0) {
+    const { readGatewayRecord, spentUsd } = require("../_lib/gateway-spend");
+    balance = roundUsd(balance - spentUsd(await readGatewayRecord(owner.uid)));
+  }
   if (balance > 0) return;
 
   const { isAutoRechargeEnabled } = require("../_lib/stripe");
   if (isAutoRechargeEnabled(claims, ledger)) {
     const recharge = await attemptAutoRecharge(owner);
-    if (recharge.ok) {
-      const freshLedger = await loadLedger(owner.uid, owner.customClaims || claims);
-      owner.customClaims = {
-        ...(owner.customClaims || claims),
-        sc_credit_balance_usd: roundUsd(microsToUsd(freshLedger.credit_balance_micros)),
-      };
-      if (roundUsd(owner.customClaims.sc_credit_balance_usd || 0) > 0) return;
-    }
+    // The balance after the credit landed: owner's claims were read before it.
+    if (recharge.ok && Number(recharge.balance) > 0) return;
     if (recharge.checkoutUrl) {
       const india = recharge.error === "india_requires_checkout";
       const err = new Error(

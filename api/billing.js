@@ -43,6 +43,7 @@ const {
 } = require("./_lib/credit-topup");
 const { loadStore, mutateStore } = require("./_lib/store");
 const pro = require("./_lib/pro-plan");
+const { withGatewaySpend } = require("./_lib/gateway-spend");
 
 const BASE_URL = "https://www.supercompress.dev";
 
@@ -129,7 +130,7 @@ async function handleGet(req, res, user) {
   initFirebaseAdmin();
   let owner = await admin.auth().getUser(user.uid).catch(() => ({ uid: user.uid, customClaims: {} }));
   owner = pro.applyPaywallCohort(owner);
-  let claims = owner.customClaims || {};
+  let claims = await withGatewaySpend(user.uid, owner.customClaims || {});
 
   // Self-heal paid Checkout that never credited (webhook / Firestore outage).
   // Only when wallet looks empty — happy-path GET stays cheap; success-page
@@ -147,7 +148,7 @@ async function handleGet(req, res, user) {
       if (healed.applied > 0) {
         owner = await admin.auth().getUser(user.uid);
         owner = pro.applyPaywallCohort(owner, { persist: false });
-        claims = owner.customClaims || {};
+        claims = await withGatewaySpend(user.uid, owner.customClaims || {});
         console.log(
           `billing GET healed ${healed.applied} credit session(s) for ${user.uid}; balance=$${healed.credit_balance_usd}`
         );
@@ -672,7 +673,7 @@ async function handlePost(req, res, user) {
     return json(res, 200, {
       credit_limit_usd: next.sc_credit_limit_usd,
       auto_recharge: Boolean(next.sc_auto_recharge),
-      credit_balance_usd: roundUsd(next.sc_credit_balance_usd || 0),
+      credit_balance_usd: roundUsd((await withGatewaySpend(user.uid, next)).sc_credit_balance_usd || 0),
       message: "Credit settings updated.",
     });
   }

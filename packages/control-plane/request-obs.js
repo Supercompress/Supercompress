@@ -237,8 +237,9 @@ function buildRequestObs(ctx = {}, opts = {}) {
     : null;
 
   const pr = ctx.provider_result || {};
-  let usage = pr.usage ? { ...pr.usage } : null;
-  let usageEstimated = false;
+  // billed_usage: the charge had to fill in counts the provider left out.
+  let usage = ctx.billed_usage ? { ...ctx.billed_usage } : pr.usage ? { ...pr.usage } : null;
+  let usageEstimated = Boolean(ctx.billed_usage);
   const streamedEarlyEnd = ctx.stream_cancelled || ctx.stream_error;
   if (ctx.stream_chars > 0 || streamedEarlyEnd) {
     // The stream ended (client disconnect / upstream error) before the provider reported
@@ -299,8 +300,9 @@ function buildRequestObs(ctx = {}, opts = {}) {
       usage,
       tokensSaved: compression?.tokens_saved,
       tokensSavedNew: cr.tokens_saved_new,
-      // A client cancel is charged for what it used (wire finalize); other errors are free.
-      chargedUsd: err ? (cancelled ? num(ctx.actual_usd) ?? 0 : 0) : ctx.actual_usd,
+      // A client cancel or a cut-off stream is charged for what it used (wire finalize); other
+      // errors are free.
+      chargedUsd: err ? num(ctx.actual_usd) ?? 0 : ctx.actual_usd,
       autoName,
     });
   } else {
@@ -352,7 +354,8 @@ function obsRow(rec = {}) {
     latency_ms: o.latency_ms ?? rec.latency_ms ?? null,
     retries: o.provider?.retries ?? 0,
     list_usd: o.cost?.list_usd ?? null,
-    charged_usd: o.cost?.charged_usd ?? rec.actual_usd ?? null,
+    // actual_usd first: a charge that lands on a retry updates only that.
+    charged_usd: rec.actual_usd ?? o.cost?.charged_usd ?? null,
     saved_routing_usd: o.cost?.saved_routing_usd ?? null,
     saved_compression_usd: o.cost?.saved_compression_usd ?? null,
   };

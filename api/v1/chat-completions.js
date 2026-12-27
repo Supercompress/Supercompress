@@ -37,6 +37,21 @@ const ERROR_TYPES = {
   429: "rate_limit_error",
 };
 
+/** Longest label a caller can send. Each one is kept in memory with its call. */
+const MAX_LABEL = 255;
+
+/** The first over-long or non-text label in the body, or null. */
+function badLabel(body, idempotencyKey) {
+  const labels = {
+    model: body.model,
+    "metadata.agent_id": body.metadata?.agent_id,
+    "metadata.project_id": body.metadata?.project_id,
+    idempotency_key: idempotencyKey,
+  };
+  const ok = (v) => v == null || typeof v === "number" || (typeof v === "string" && v.length <= MAX_LABEL);
+  return Object.keys(labels).find((k) => !ok(labels[k])) || null;
+}
+
 /**
  * Gateway outcome → HTTP status. Rejections are not all payment problems: rate limits are
  * 429, an unavailable money/billing store is 503, idempotency conflicts are 409.
@@ -47,6 +62,8 @@ function statusFor(error = {}) {
 
 function openAiError(res, status, message, extra = {}) {
   if (status === 429 || status === 503) res.setHeader("Retry-After", String(extra.retryAfter || 1));
+  // The first call with this key is still running: SDKs that retry a 409 wait this long.
+  if (extra.code === "idempotency_key_in_progress") res.setHeader("Retry-After", "5");
   return json(res, status, {
     error: {
       message,
@@ -136,9 +153,9 @@ module.exports = async function chatCompletions(req, res) {
 
   let body;
   try {
-    body = await readBody(req, { maxBytes: CHAT_MAX_BODY_BYTES });
+    body = req.readJson ? await req.readJson() : await readBody(req, { maxBytes: CHAT_MAX_BODY_BYTES });
   } catch (err) {
-    const status = err.status === 413 ? 413 : 400;
+    const status = err.status === 413 || err.status === 503 ? err.status : 400;
     return openAiError(res, status, err.message || "Invalid body", { request_id: requestId });
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -151,12 +168,19 @@ module.exports = async function chatCompletions(req, res) {
   if (typeof body.model !== "string" || !body.model) {
     return openAiError(res, 400, "model is required", { param: "model" });
   }
+  const idempotencyKey =
+    body.idempotency_key ?? body.metadata?.idempotency_key ?? req.headers["idempotency-key"];
+  const param = badLabel(body, idempotencyKey);
+  if (param) {
+    return openAiError(res, 400, `${param} must be text of at most ${MAX_LABEL} characters`, { param, request_id: requestId });
+  }
 
   const gw = getProcessGateway({ billing: gatewayBilling() });
   const auth = {
     org_id: orgId,
     key_id: keyId,
     agent_id: body.metadata?.agent_id,
+    idempotency_key: idempotencyKey,
   };
 
   // Stop the upstream call when the client goes away.

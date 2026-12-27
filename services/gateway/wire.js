@@ -31,7 +31,6 @@ const {
   isRetryableProviderError,
   normalizeCatalog,
   priceUsage,
-  priceUsd,
   maxPriceUsd,
 } = require("../../packages/control-plane");
 const { computeRouteEconomics, attachEconomicsToTrace } = require("../../packages/control-plane/economics");
@@ -64,6 +63,47 @@ function estimateInputTokens(normalized) {
   }
   if (normalized?.tools) chars += JSON.stringify(normalized.tools).length;
   return Math.ceil(chars / 4);
+}
+
+/** Most tokens an image can cost: high-resolution limits are about 4,800 on Claude. */
+const HOLD_TOKENS_PER_IMAGE = 5000;
+
+/**
+ * Tokens to hold money for. The 4-characters rule is an average for prose: digits, symbols and
+ * non-Latin text carry far more tokens per character, and a charge can never exceed its hold.
+ */
+function holdInputTokens(normalized) {
+  let tokens = 0;
+  const count = (value) => {
+    if (value == null) return;
+    const s = typeof value === "string" ? value : JSON.stringify(value) || "";
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c > 127) tokens += 1;
+      else if (c === 32 || (c >= 97 && c <= 122) || (c >= 65 && c <= 90)) tokens += 0.25;
+      else tokens += 0.5;
+    }
+  };
+  for (const m of normalized?.messages || []) {
+    if (Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (part?.type === "text") count(String(part.text || ""));
+        else if (part?.type === "image_url") tokens += HOLD_TOKENS_PER_IMAGE;
+        else count(part);
+      }
+    } else count(m.content);
+    count(m.tool_calls);
+  }
+  count(normalized?.tools);
+  count(normalized?.params?.response_format);
+  return Math.ceil(tokens);
+}
+
+/** The most a call can cost. Near a long-context threshold, assume the prompt crosses it. */
+function holdPriceUsd(entry, inputTokens, outputTokens) {
+  const long = Number(entry?.long_context_threshold_tokens) || 0;
+  const crosses = long && inputTokens <= long && inputTokens * 1.25 > long;
+  return maxPriceUsd(entry, crosses ? long + 1 : inputTokens, outputTokens);
 }
 
 /**
@@ -336,7 +376,7 @@ function createWiredGateway(options = {}) {
   /** The most a call to this model can cost: the prompt as sent, all of it a cache write. */
   function worstCaseUsd(ctx, modelId) {
     const entry = catalog.get?.(modelId);
-    return entry ? maxPriceUsd(entry, ctx.input_tokens_sent_est || 0, outputLimit(ctx, modelId)) : 0;
+    return entry ? holdPriceUsd(entry, ctx.input_tokens_hold || 0, outputLimit(ctx, modelId)) : 0;
   }
 
   function actualCost(ctx, requested) {
@@ -344,7 +384,7 @@ function createWiredGateway(options = {}) {
       catalog,
       requested,
       routed: ctx.model_routed,
-      usage: ctx.provider_result?.usage || {},
+      usage: ctx.billed_usage || ctx.provider_result?.usage || {},
       tokensSaved: ctx.compress_result?.tokens_saved,
       tokensSavedNew: ctx.compress_result?.tokens_saved_new,
     });
@@ -444,6 +484,20 @@ function createWiredGateway(options = {}) {
         };
         return ctx;
       }
+      // Tools a provider runs itself (web search, code execution) are billed per use on top of
+      // the tokens, and the usage it reports does not show them: we could not charge for them.
+      const tools = ctx.normalized?.tools;
+      const ownTool = (t) => (t?.type == null ? t?.function || t?.name : t.type === "function" || t.type === "custom");
+      if (Array.isArray(tools) && !tools.every(ownTool)) {
+        ctx.aborted = true;
+        ctx.error = {
+          class: "invalid_request",
+          message: "tools must be of type function: the gateway does not offer tools the provider runs itself",
+          status: 400,
+          code: "unsupported_parameter",
+        };
+        return ctx;
+      }
       ctx.input_tokens_est = estimateInputTokens(ctx.normalized);
       // "auto": grade the task the person asked for (not the request size) before compression
       // touches anything, so the router can serve it from the cheapest tier that clears it.
@@ -478,7 +532,8 @@ function createWiredGateway(options = {}) {
         // Hold the worst case before compression: the requested model's price, or the most
         // expensive model routing could pick.
         const pool = requestedEntry ? [requestedEntry] : catalog.models;
-        estimated = Math.max(0, ...pool.map((m) => maxPriceUsd(m, ctx.input_tokens_est, outTok)));
+        ctx.input_tokens_hold = holdInputTokens(ctx.normalized);
+        estimated = Math.max(0, ...pool.map((m) => holdPriceUsd(m, ctx.input_tokens_hold, outTok)));
         estimated = Math.max(estimated, 0.000001);
       }
 
@@ -747,6 +802,7 @@ function createWiredGateway(options = {}) {
       const retained = estimateInputTokens(ctx.normalized);
       const original = retained + saved;
       ctx.input_tokens_sent_est = retained;
+      ctx.input_tokens_hold = holdInputTokens(ctx.normalized);
       const outTokEst =
         Number(ctx.normalized?.max_tokens) > 0 ? Number(ctx.normalized.max_tokens) : undefined;
       const liveHealth = { ...staticHealth, ...healthTracker.healthMap() };
@@ -870,7 +926,7 @@ function createWiredGateway(options = {}) {
 
       // Post-compress spend gate: stop before the provider if the call may not fit its cap.
       // The hold can be smaller than asked for (short balance, daily cap), so check it against
-      // the cache-write price too: the charge is not capped at the hold.
+      // the cache-write price too: we pay whatever the call costs above it.
       const postUsd = worstCaseUsd(ctx, decision.model);
       const cap = Number(ctx.reservation?.amount_usd ?? ctx.estimated_max_usd ?? policy.max_usd_per_request ?? Infinity);
       if (postUsd > cap + 1e-9) {
@@ -1129,10 +1185,12 @@ function createWiredGateway(options = {}) {
       if (ctx.aborted) {
         // The client walked away mid-stream: the provider still bills every token it
         // generated, so the caller pays list price for what it used (usage seen so far,
-        // estimated where the stream ended early), never more than the hold. Upstream
-        // failures stay free: the caller got a broken answer.
+        // estimated where the stream ended early), never more than the hold. The same goes for
+        // text delivered before our own time limit cut a stream off. Upstream failures stay
+        // free: the caller got a broken answer.
+        const code = errorCode(ctx.error);
         if (
-          errorCode(ctx.error) === "client_closed_request" &&
+          (code === "client_closed_request" || (code === "upstream_timeout" && ctx.stream_chars > 0)) &&
           ctx.reservation?.id &&
           ctx.reservation.state === "held" &&
           (ctx.attempts || []).length > 0
@@ -1167,14 +1225,19 @@ function createWiredGateway(options = {}) {
       let actual = ctx.actual_usd != null ? Number(ctx.actual_usd) : null;
       if (actual == null) {
         const entry = catalog.get?.(ctx.model_routed);
-        if (entry && (usage.input_tokens || usage.output_tokens)) {
-          actual = priceUsage(entry, usage);
-        } else if (entry && outputChars(ctx) > 0) {
-          // The provider answered but reported no usage: price what was sent and received.
-          // The routed estimate assumes max_tokens of output, thousands of times too much.
-          actual = priceUsd(entry, ctx.input_tokens_sent_est || 0, Math.ceil(outputChars(ctx) / 4));
+        if (entry) {
+          // A side the provider did not report is priced from what was sent and received. The
+          // routed estimate assumes max_tokens of output, thousands of times too much.
+          if (!(usage.input_tokens > 0) || !(usage.output_tokens > 0)) {
+            ctx.billed_usage = {
+              ...usage,
+              input_tokens: usage.input_tokens > 0 ? usage.input_tokens : ctx.input_tokens_sent_est || 0,
+              output_tokens: usage.output_tokens > 0 ? usage.output_tokens : Math.ceil(outputChars(ctx) / 4),
+            };
+          }
+          actual = priceUsage(entry, ctx.billed_usage || usage);
         } else {
-          // Nothing to measure: fall back to the routed estimate.
+          // Not in the catalog, so there is no price: fall back to the routed estimate.
           actual = Number(ctx.route_decision?.estimated_usd) || Number(ctx.reservation?.amount_usd) || 0;
         }
       }

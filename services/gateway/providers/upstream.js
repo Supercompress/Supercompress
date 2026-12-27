@@ -15,8 +15,10 @@ function upstreamTimeoutMs(env = process.env) {
 }
 
 /**
- * fetch() bounded by a timeout and by ctx.abort_signal (set by the HTTP edge when the client
- * disconnects). The timer covers the whole response, including a streamed body, so a hung
+ * fetch() bounded by a timeout and, for a stream, by ctx.abort_signal (set by the HTTP edge when
+ * the client disconnects). A provider bills a request it has started whether or not we wait for
+ * it, so a client that leaves early stops a stream only once it has begun, and never stops a
+ * plain call: that one finishes and is charged. Otherwise hanging up would be free. The timer covers the whole response, including a streamed body, so a hung
  * provider cannot hold a request slot forever. Call done() once the body is fully read.
  */
 async function fetchUpstream(fetchImpl, url, init, ctx = {}, options = {}) {
@@ -30,16 +32,17 @@ async function fetchUpstream(fetchImpl, url, init, ctx = {}, options = {}) {
   if (typeof timer.unref === "function") timer.unref();
   const clientSignal = ctx.abort_signal;
   const onClientAbort = () => controller.abort();
-  if (clientSignal) {
-    if (clientSignal.aborted) controller.abort();
-    else clientSignal.addEventListener("abort", onClientAbort, { once: true });
-  }
   const done = () => {
     clearTimeout(timer);
     if (clientSignal) clientSignal.removeEventListener("abort", onClientAbort);
   };
   try {
+    if (clientSignal?.aborted) throw abortError(null, false, clientSignal); // nothing sent yet
     const res = await fetchImpl(url, { ...init, signal: controller.signal });
+    if (clientSignal && ctx.normalized?.stream === true) {
+      if (clientSignal.aborted) controller.abort();
+      else clientSignal.addEventListener("abort", onClientAbort, { once: true });
+    }
     return { res, done, isTimedOut: () => timedOut };
   } catch (err) {
     done();
@@ -104,6 +107,13 @@ function upstreamHttpError(name, status, body) {
   return err;
 }
 
+/** An error sent in the body of a 200, streamed or not: the call failed. */
+function inBandError(name, body) {
+  const err = upstreamHttpError(name, 502, body);
+  if (err.code === "provider_error") err.code = "upstream_stream_error";
+  return err;
+}
+
 /** The provider closed the stream without an end marker: the answer is cut off, not finished. */
 function truncatedStreamError(name) {
   const err = providerError(`${name}_stream_truncated`, 502);
@@ -111,4 +121,4 @@ function truncatedStreamError(name) {
   return err;
 }
 
-module.exports = { truncatedStreamError, fetchUpstream, abortError, upstreamHttpError, upstreamTimeoutMs, DEFAULT_TIMEOUT_MS };
+module.exports = { inBandError, truncatedStreamError, fetchUpstream, abortError, upstreamHttpError, upstreamTimeoutMs, DEFAULT_TIMEOUT_MS };

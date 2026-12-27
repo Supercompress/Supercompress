@@ -9,6 +9,7 @@
 process.env.SC_COMPRESS_ENGINE = "legacy";
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { patchView } = require("../../api/_lib/cp-billing.fixture");
 const { createWiredGateway } = require("./wire");
 const { writeOpenAiSse } = require("./http");
 const { createOpenAIProvider } = require("./providers/openai");
@@ -43,8 +44,8 @@ function fakeBilling(balance, extraClaims = {}) {
     env: {},
     claimsLedger: () => true,
     getClaims: async () => ({ ...state.claims }),
-    patchClaims: async (_uid, mutator) => {
-      state.claims = mutator({ ...state.claims });
+    patchRecord: async (_uid, mutator) => {
+      state.claims = patchView(state.claims, mutator);
       return state.claims;
     },
   });

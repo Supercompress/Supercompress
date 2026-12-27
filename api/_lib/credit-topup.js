@@ -76,6 +76,13 @@ async function markStripeCredited(session) {
   }
 }
 
+/** What the account can still spend, for display: a read that fails shows the stored balance. */
+async function spendableUsd(userId, claims) {
+  const { withGatewaySpend } = require("./gateway-spend");
+  const live = await withGatewaySpend(userId, claims || {}).catch(() => claims);
+  return roundUsd(Number(live?.sc_credit_balance_usd || 0));
+}
+
 async function updateBillingClaims(userId, data) {
   if (!userId || !initFirebaseAdmin()) return;
   const { patchUserClaims } = require("./billing-ledger");
@@ -90,13 +97,19 @@ async function updateBillingClaims(userId, data) {
       next.sc_subscription_id = data.stripe_subscription_id;
     }
     if (data.sc_metered != null) next.sc_metered = data.sc_metered;
-    if (data.sc_credit_balance_usd != null) next.sc_credit_balance_usd = data.sc_credit_balance_usd;
     if (data.sc_credit_limit_usd != null) next.sc_credit_limit_usd = data.sc_credit_limit_usd;
     if (data.sc_auto_recharge != null) next.sc_auto_recharge = data.sc_auto_recharge;
     if (data.sc_default_payment_method) {
       next.sc_default_payment_method = data.sc_default_payment_method;
     }
-    if (data.sc_credited_sessions) next.sc_credited_sessions = data.sc_credited_sessions;
+    // The balance and the credited list move under this write: add to the list, and leave the
+    // balance to billing-ledger.js. Writing back an earlier copy would undo a charge or a top-up.
+    if (data.credited_session) {
+      const list = Array.isArray(prev.sc_credited_sessions) ? prev.sc_credited_sessions : [];
+      if (!list.includes(data.credited_session)) {
+        next.sc_credited_sessions = [...list.slice(-39), data.credited_session];
+      }
+    }
     if (data.sc_first_pay_bonus_at) next.sc_first_pay_bonus_at = data.sc_first_pay_bonus_at;
     if (data.sc_first_pay_bonus_usd != null) next.sc_first_pay_bonus_usd = data.sc_first_pay_bonus_usd;
     return next;
@@ -113,7 +126,7 @@ async function persistSubscription(userId, data) {
     cancel_at_period_end: data.cancel_at_period_end,
     current_period_start: data.current_period_start,
     current_period_end: data.current_period_end,
-    credit_balance_usd: data.sc_credit_balance_usd ?? data.credit_balance_usd,
+    credit_balance_usd: data.credit_balance_usd,
     credit_limit_usd: data.sc_credit_limit_usd ?? data.credit_limit_usd,
     auto_recharge: data.sc_auto_recharge ?? data.auto_recharge,
     updated_at: data.updated_at || new Date().toISOString(),
@@ -162,7 +175,7 @@ async function applyCreditTopUp(session) {
     return {
       applied: true,
       already: true,
-      balance: roundUsd(Number(prev.sc_credit_balance_usd || 0)),
+      balance: await spendableUsd(userId, prev),
       creditUsd: 0,
       firstPayBonusUsd: 0,
       firstPayBonusTokens: 0,
@@ -190,7 +203,7 @@ async function applyCreditTopUp(session) {
     return {
       applied: true,
       already: true,
-      balance: roundUsd(Number(prev.sc_credit_balance_usd || 0)),
+      balance: await spendableUsd(userId, prev),
       creditUsd: 0,
       firstPayBonusUsd: alreadyBonus,
       firstPayBonusTokens: alreadyBonus > 0 ? FIRST_PAY_BONUS_TOKENS : 0,
@@ -216,7 +229,7 @@ async function applyCreditTopUp(session) {
         return {
           applied: true,
           already: true,
-          balance: roundUsd(Number(prev.sc_credit_balance_usd || 0)),
+          balance: await spendableUsd(userId, prev),
           creditUsd: 0,
           firstPayBonusUsd: 0,
           firstPayBonusTokens: 0,
@@ -282,9 +295,6 @@ async function applyCreditTopUp(session) {
       ? ledgerResult.balance
       : Number(prev.sc_credit_balance_usd || 0) + creditUsd + bonusUsd
   );
-  const nextCredited = Array.isArray(ledgerResult.ledger?.credited_keys)
-    ? ledgerResult.ledger.credited_keys
-    : [...credited.slice(-40), session.id];
 
   const persistPayload = {
     stripe_customer_id: session.customer,
@@ -292,11 +302,10 @@ async function applyCreditTopUp(session) {
     plan_id: "payg",
     status: "active",
     sc_metered: false,
-    sc_credit_balance_usd: newBalance,
     sc_credit_limit_usd: limitUsd,
     sc_auto_recharge: autoRecharge,
     sc_default_payment_method: paymentMethod ? String(paymentMethod) : undefined,
-    sc_credited_sessions: nextCredited,
+    credited_session: session.id,
     credit_balance_usd: newBalance,
     credit_limit_usd: limitUsd,
     auto_recharge: autoRecharge,
@@ -458,7 +467,7 @@ async function reconcileOutstandingCreditCheckouts({
     ok: true,
     applied,
     credited_usd: creditedUsd,
-    credit_balance_usd: roundUsd(Number(after.customClaims?.sc_credit_balance_usd || 0)),
+    credit_balance_usd: await spendableUsd(userId, after.customClaims),
     sessions: results,
   };
 }

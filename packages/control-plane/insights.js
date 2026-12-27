@@ -45,7 +45,7 @@ function buildGatewayView(rows = [], opts = {}) {
     }
     const l = Number(o?.latency_ms ?? r.latency_ms);
     if (Number.isFinite(l)) lat.push(l);
-    spend += Number(o?.cost?.charged_usd ?? r.actual_usd) || 0;
+    spend += Number(r.actual_usd ?? o?.cost?.charged_usd) || 0;
     if (!o) continue;
     withObs += 1;
     if (o.routing?.mode === "auto") autoRouted += 1;

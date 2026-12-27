@@ -5,6 +5,7 @@
 
 "use strict";
 
+const { skipFirestore } = require("../../api/_lib/firebase-off");
 const http = require("http");
 const { URL } = require("url");
 const { resolveRoute } = require("./routes");
@@ -52,8 +53,32 @@ function wrapRes(res) {
   return res;
 }
 
+/** Values a large-body request may hold. Real ones are a few thousand long strings. */
+const MAX_JSON_VALUES = 250_000;
+
+/**
+ * "[],[],[]…" takes 13 times its size in memory once parsed, so 16 MB of it is over 200 MB.
+ * Counts commas and opening brackets outside strings, before parsing.
+ */
+function assertJsonShape(buf) {
+  if (buf.length <= MAX_JSON_VALUES) return;
+  let values = 0;
+  let inString = false;
+  for (let i = 0; i < buf.length; i++) {
+    const c = buf[i];
+    if (c === 34) inString = !inString;
+    else if (inString) i += c === 92 ? 1 : 0;
+    else if ((c === 44 || c === 91 || c === 123) && ++values > MAX_JSON_VALUES) {
+      const err = new Error("The JSON body has too many values");
+      err.status = 413;
+      throw err;
+    }
+  }
+}
+
 function readBufferedBody(req, res, limit) {
   return new Promise((resolve, reject) => {
+    if (req.destroyed || res.destroyed) return reject(new Error("client_closed_request"));
     const chunks = [];
     let total = 0;
     let counted = 0;
@@ -141,11 +166,15 @@ async function dispatch(req, res, routeResolver = resolveRoute) {
 
     if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
       req.body = {};
-    } else if (route.bearerFirst && !/^(Bearer\s+)?sc_/i.test(String(req.headers.authorization || ""))) {
-      // Large-body routes: do not buffer megabytes for a caller with no API key. The handler
-      // answers 401 without the body.
-      req.body = {};
-      res.setHeader("Connection", "close");
+    } else if (route.lazyBody && req.body == null) {
+      // Large-body routes: the handler asks for the body once it knows who is calling, so a
+      // stranger cannot fill the memory every stream on this machine depends on.
+      req.readJson = async () => {
+        const buf = await readBufferedBody(req, res, route.maxBodyBytes || MAX_BODY);
+        assertJsonShape(buf);
+        return parseBody(buf, req.headers["content-type"]);
+      };
+      if (!/^(Bearer\s+)?sc_/i.test(String(req.headers.authorization || ""))) res.setHeader("Connection", "close");
     } else if (req.body == null) {
       const buf = await readBufferedBody(req, res, route.maxBodyBytes || MAX_BODY);
       req.body = parseBody(buf, req.headers["content-type"]);
@@ -189,6 +218,9 @@ function createServer(routeResolver = resolveRoute) {
         JSON.stringify({
           ok: true,
           service: process.env.FLY_APP_NAME ? "supercompress-fly" : "supercompress-vercel",
+          // This release subtracts gateway charges from the balance, on the claims ledger only.
+          // deploy-gateway.sh checks it.
+          gateway_spend: skipFirestore(),
         })
       );
       return;

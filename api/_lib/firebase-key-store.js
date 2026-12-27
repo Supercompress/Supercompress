@@ -121,7 +121,19 @@ async function migrateAuthKeyToStore(authUser, secret) {
 async function findAuthBackedKey(secret) {
   const uid = keyUidFromSecret(secret);
   if (!uid) return null;
-  const user = await auth().getUser(uid).catch(() => null);
+  let missing = false;
+  const user = await auth().getUser(uid).catch((err) => {
+    missing = err?.code === "auth/user-not-found";
+    return null;
+  });
+  // Revoking a key disables or deletes this user, often from another process (the API app). The
+  // store fallback would still accept the key there: without Firestore it is only this process's
+  // memory of keys it has seen.
+  if (user?.disabled || (missing && require("./firebase-off").skipFirestore())) {
+    const err = new Error("Invalid API key");
+    err.status = 401;
+    throw err;
+  }
   const c = user?.customClaims || {};
   if (!user || user.disabled || !c.sc_api_key || !verifyApiKey(secret, c.sc_hash || "")) {
     return null;

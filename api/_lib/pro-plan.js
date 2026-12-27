@@ -125,6 +125,8 @@ function withClaims(owner, customClaims) {
  * Always use the returned owner: it may be a copy.
  */
 function applyPaywallCohort(owner, { persist = true, source = process.env } = {}) {
+  // The gateway must not write account claims (billing-ledger.js); the API app stamps them.
+  if (process.env.SC_API_SURFACE === "gateway") persist = false;
   if (!owner || !isPaywallCohortUser(owner, source)) return owner;
   const claims = owner.customClaims || {};
   if (claims.sc_paywall === 1) return owner;

@@ -1,6 +1,7 @@
 "use strict";
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { patchView } = require("../_lib/cp-billing.fixture");
 const path = require("node:path");
 
 const stub = (rel, exports) => {
@@ -26,7 +27,7 @@ const billing = require("../_lib/cp-billing");
 const store = billing.createCreditBilling({
   claimsLedger: () => true,
   getClaims: async (uid) => accounts[uid],
-  patchClaims: async (uid, m) => (accounts[uid] = m({ ...accounts[uid] })),
+  patchRecord: async (uid, m) => (accounts[uid] = patchView(accounts[uid], m)),
 });
 billing.processCreditBilling = () => store;
 // The catalog must not depend on what this shell has set.

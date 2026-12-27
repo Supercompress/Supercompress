@@ -16,13 +16,40 @@ Model spend comes out of the account's prepaid SuperCompress credit balance, the
    never more than the hold covers) and places a hold on the balance. No credit means 402 `credits_required`;
    free accounts cannot spend on models.
 2. Each account has a daily gateway spend cap: `SC_CP_DAILY_CAP_USD` (default $25), or the
-   per-account `sc_cp_daily_cap_usd` claim. Today's spend is the `sc_cp_day` claim.
+   per-account `sc_cp_daily_cap_usd` claim. Today's spend is `sc_cp_day` on the gateway record (below).
 3. After the response, the actual cost (catalog price × reported usage, with cache reads, cache
    writes and long-context prompts at their own rates) plus the gateway fee (`SC_CP_FEE_PCT`, default 10%) is charged, never
-   more than the remaining balance. Holds reserve list price plus the fee.
+   more than the hold or the remaining balance. What that leaves unpaid is ours, and is logged as
+   `[cp] charge capped at hold` or `[cp] charge short`. Holds reserve list price plus the fee.
 4. The new-customer bonus (`sc_first_pay_bonus_usd`) covers compression only: the gateway can
    spend only the balance above it. A balance that is all bonus gets 402 `credits_required`. Failures before
    the provider answers release the hold and charge nothing.
+
+### Where the money is recorded
+
+Firebase Auth claims have no conditional writes, so two apps writing one record undo each other's
+changes. Each record therefore has one writer (`api/_lib/gateway-spend.js`):
+
+| Record | Holds | Written by |
+| --- | --- | --- |
+| Auth user `<uid>` | `sc_credit_balance_usd`: credit added minus compression charges | `supercompress-api` |
+| Auth user `sc_gw_<uid>` (disabled, cannot sign in) | `sc_cp_spent_usd`: everything the gateway ever charged; `sc_cp_day`; `sc_cp_cap` | `supercompress-gateway` |
+
+**Spendable balance = `sc_credit_balance_usd` - `sc_cp_spent_usd`.** The dashboard, `/v1/compress`, usage
+and top-ups all subtract. The gateway creates the record at an account's first charge; no record means nothing
+spent. The gateway is refused if it tries to write an account's own claims.
+
+- **Refund or chargeback:** nothing handles these automatically. Read both records, then lower
+  `sc_credit_balance_usd` on the account by the amount. Never edit `sc_cp_spent_usd` while the gateway runs.
+- **Never delete an `sc_gw_` user while its account exists:** that gives back everything the gateway charged.
+  When deleting an account, delete both.
+- **Never run an older `supercompress-api` release while the gateway is on.** Releases without
+  `gateway-spend.js` do not subtract, so compression can spend credit that is gone and the dashboard shows
+  too much. `deploy-gateway.sh` checks for `"gateway_spend": true` in the API's `/health`.
+- **Claims ledger only.** With `SUPERCOMPRESS_USE_FIRESTORE=1` the API does not subtract gateway spend, so
+  `/health` reports `"gateway_spend": false` and the gateway will not deploy.
+- **Run one API machine too.** Top-ups and compression charges share the account's record, and only the API
+  process's own queue keeps them apart.
 
 Holds and the idempotency replay cache are in-process: run **one machine**. Scaling out needs
 a shared hold store first.
@@ -55,10 +82,20 @@ provider directly. `prompt-cache.test.js` fails if the gateway stops being cheap
 
 ## Idempotency keys
 
-One key means one request body. While the first request runs, a retry gets 409
-`idempotency_key_in_progress`. After it succeeds, a retry replays the saved answer (streamed or
-not) for 24 hours, free; a different body under the same key gets 422 `idempotency_key_reused`.
-If the first attempt failed, or its answer is no longer kept, the retry runs as a new request.
+Send `Idempotency-Key` as a header, or `idempotency_key` in the body. One key means one request body,
+per API key. What a retry with the same key gets:
+
+- **First call still running:** 409 `idempotency_key_in_progress` with `Retry-After: 5`. This ends when
+  that call does: at most the upstream timeout (290 s) for each model tried.
+- **It succeeded:** the saved answer, streamed or not, for 24 hours. The provider is not called and
+  nothing is charged. A different body under the same key gets 422 `idempotency_key_reused`.
+- **It failed** (provider error, timeout, 402, stream cut off): the key is free again, so the retry runs
+  as a new call.
+- **The client gave up waiting:** a plain call carries on, is charged, and the retry gets its answer (or
+  409 until it is ready). A stream stops, what it used is charged, and the retry is a new call.
+
+Saved answers are in memory: after a deploy or a crash, or once 1,000 newer ones are saved, a retry
+runs, and is charged, as a new call.
 
 ## How `model: "auto"` routes
 
@@ -105,6 +142,7 @@ Config (`fly.gateway.toml`, checked by `node scripts/check-control-plane-release
 | `SC_CP_NK_BUDGET_MS` | `1500` | Neural Keep budget inside a request; then the local compiler |
 | `SC_CP_UPSTREAM_TIMEOUT_MS` | `290000` | whole-response timeout per provider call |
 | `SC_SHUTDOWN_GRACE_MS` | `295000` | drain window after SIGTERM: above the upstream timeout, below Fly `kill_timeout` (300s), so streams running at deploy time finish and settle |
+| `SC_API_MAX_BUFFERED_BYTES` | `100663296` | request bodies held at once across all accounts (96 MB); past it, 503 with `Retry-After`. Sized for the 1 GB machine: raise it only with more memory |
 | `SC_CP_ACTIVITY_DIR` | unset | where `/v1/activity` keeps its history. Unset: in memory, so it starts over with each deploy (the reply's `since` says when). See "What customers see" |
 | `SC_CP_POLICY` / `SC_CP_POLICY_FILE` | optional | gateway-wide policy (allowlist, strategy, fallbacks, ceilings) |
 | `SC_CP_CATALOG` / `SC_CP_CATALOG_FILE` | optional | extra or overriding catalog models |
@@ -127,6 +165,8 @@ Secrets (`flyctl secrets import -a supercompress-gateway`; names only, never pas
 ## Launch
 
 1. Merge the launch PR; CI runs `npm run test:cp` and `npm run test:api`.
+   Deploy `supercompress-api` from that merge first: it must subtract gateway spend before the gateway charges
+   anyone (see "Where the money is recorded").
 2. From a clean worktree of `github/main`: `bash scripts/deploy-gateway.sh --check`.
 3. `flyctl apps create supercompress-gateway --org <org>`; allocate IPs
    (`flyctl ips allocate-v4 -a supercompress-gateway`, `flyctl ips allocate-v6 …`).
@@ -153,7 +193,7 @@ Secrets (`flyctl secrets import -a supercompress-gateway`; names only, never pas
 `GET /v1/activity` returns the caller's own recent calls, daily totals per model, today's spend against
 the daily cap, and the models and prices this deployment serves. It accepts an API key or a dashboard
 session and never returns prompts or answers. `PATCH /v1/limits {"daily_cap_usd": 5}` lowers the
-account's cap (`sc_cp_cap` claim; `null` clears it). It needs a dashboard session, so an agent cannot
+account's cap (`sc_cp_cap` on the gateway record; `null` clears it). It needs a dashboard session, so an agent cannot
 lift its own limit, and it cannot go above `SC_CP_DAILY_CAP_USD` or the operator's
 `sc_cp_daily_cap_usd` override.
 
@@ -169,16 +209,29 @@ cannot be written, the gateway logs `activity log … failed` once and keeps goi
 Every request logs one JSON line, `{"evt":"cp_chat", request_id, org, key_id, model_requested,
 model_routed, provider, status, usd, tokens_saved, ms, err}`; no prompts, completions or keys.
 `flyctl logs -a supercompress-gateway | grep cp_chat`. Settle failures log
-`[cp] settle failed <request_id>`: the response was served but the charge did not land. A
-conflicting balance write is retried in the background (5s, 30s, 2min) with the hold kept, and logs
-`[cp] settle recovered`. Reconcile by hand only for `[cp] settle abandoned`, or a `settle failed`
-whose code is not `claims_patch_conflict`; use the log line's `usd` / `list_usd`.
+`[cp] settle failed <request_id>`: the response was served but the charge did not land. It
+is retried in the background (5s, 30s, 2min) with the hold kept, and logs
+`[cp] settle recovered`. Reconcile by hand only for `[cp] settle abandoned`; use the log line's
+`usd`. A process that crashes loses its waiting retries, so also check a `settle failed` with no `recovered` or
+`abandoned` line after it. `[cp] charge overwritten <request_id> usd=…` should never appear: it means something
+else wrote or deleted the account's `sc_gw_` record (a second gateway machine, or a hand edit) and that charge is gone.
 
 ## Rollback
 
+- Bad API release after the gateway launched: roll back only to a release whose `/health` says
+  `"gateway_spend": true`. To go further back, fold gateway spend into the account balances first:
+  1. Stop `supercompress-gateway`, then `supercompress-api`, and wait for both to exit. Account writes are
+     not conditional, so a top-up or charge during the conversion would be lost. Stripe retries webhooks.
+  2. For every account with an `sc_gw_` user, save uid, credit, spend and target (credit - spend) to a private
+     file outside the repo. Finish the file before changing anything, and never regenerate it after step 3 starts.
+  3. For each row, set `sc_credit_balance_usd` to the saved target, then `sc_cp_spent_usd` to 0. Keep
+     every other claim: a claims write replaces them all. Mark the row done.
+  4. If interrupted, repeat step 3 from the same file for rows not marked done. It writes saved values rather
+     than subtracting, so repeating is safe. Do not start either app until every row is done.
+  5. Check each row reads back as target and 0, then deploy the older API release. Leave the gateway off.
 - Bad gateway release: `flyctl releases -a supercompress-gateway`, then
   `flyctl deploy -a supercompress-gateway --image <previous image>`. Holds in flight are lost
-  with the old process (nothing was charged for them); settled charges are already on claims.
+  with the old process (nothing was charged for them); settled charges are already on the gateway record.
 - Turn the gateway off: set `SC_CP_GATEWAY = "0"` in `fly.gateway.toml` and deploy, or
   `flyctl scale count 0 -a supercompress-gateway`. Every gateway path then returns 404.
   `supercompress-api` (compress, billing, MCP) is unaffected either way.

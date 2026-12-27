@@ -373,6 +373,7 @@ async function handleUsage(req, res) {
       tokens_out: total_tokens_out,
       tokens_saved: total_tokens_saved,
     };
+    const spendable = { customClaims: await require("./_lib/gateway-spend").withGatewaySpend(ownerUid, owner.customClaims || {}) };
     return json(res, 200, {
       owner_uid: ownerUid,
       total_requests,
@@ -393,7 +394,7 @@ async function handleUsage(req, res) {
         : null,
       meter: ledgerMatchesMonth ? "billing_ledger" : "coding_agent",
       agent_plugin,
-      ...planUsage(owner, total_tokens_in),
+      ...planUsage(spendable, total_tokens_in),
     });
   } catch (err) {
     // Unauthenticated scanner GETs — soft 200 so Observability error rate stays honest.
@@ -478,6 +479,7 @@ async function handleMe(req, res) {
       api_keys = [];
     }
 
+    const spendable = { customClaims: await require("./_lib/gateway-spend").withGatewaySpend(uid, owner.customClaims || {}) };
     return json(res, 200, {
       uid,
       email: owner.email || null,
@@ -491,7 +493,7 @@ async function handleMe(req, res) {
       plugin_keys,
       api_keys,
       dashboard_url: "https://www.supercompress.dev/dashboard",
-      ...planUsage(owner, totalIn),
+      ...planUsage(spendable, totalIn),
     });
   } catch (err) {
     if ((err.status || 401) === 401) {

@@ -7,8 +7,9 @@
  *   hold(uid, usd)    — before the provider call; fails 402 when the account has no credit
  *                       or has reached its daily cap. Holds are tracked in-process so
  *                       concurrent requests cannot spend the same dollars twice.
- *   settle(id, usd)   — after the response; debits min(actual, remaining balance) from
- *                       sc_credit_balance_usd and adds it to today's spend (sc_cp_day).
+ *   settle(id, usd)   — after the response; adds min(actual, hold, remaining balance) to the
+ *                       account's gateway spend record (gateway-spend.js). The gateway never
+ *                       writes the account's own claims, which hold its credit.
  *   release(id)       — on any failure before settle; nothing is charged.
  *
  * Callers pass provider list prices. The account pays list price plus the gateway fee
@@ -25,6 +26,7 @@
  */
 
 const crypto = require("crypto");
+const gatewaySpend = require("./gateway-spend");
 
 const DEFAULT_DAILY_CAP_USD = 25;
 const DEFAULT_FEE_PCT = 10;
@@ -88,8 +90,10 @@ function daySpendUsd(claims, today = dayKey()) {
 
 /**
  * @param {object} [deps]
- * @param {(uid: string) => Promise<object>} [deps.getClaims]
- * @param {(uid: string, mutator: (claims: object) => object) => Promise<object>} [deps.patchClaims]
+ * @param {(uid: string) => Promise<object>} [deps.getClaims] — the account's claims with the
+ *   spendable balance, plus the gateway record's fields
+ * @param {(uid: string, mutator: (record: object) => object) => Promise<object>} [deps.patchRecord]
+ *   — changes the gateway record, never the account's claims
  * @param {() => boolean} [deps.claimsLedger] — true when claims are the billing source of truth
  * @param {object} [deps.env]
  */
@@ -98,21 +102,23 @@ function createCreditBilling(deps = {}) {
   const getClaims =
     deps.getClaims ||
     (async (uid) => {
-      const { initFirebaseAdmin } = require("./auth");
-      if (!initFirebaseAdmin()) throw billingErr("billing_unavailable", "Billing unavailable", 503);
-      const admin = require("firebase-admin");
-      const user = await admin.auth().getUser(uid);
-      return user.customClaims || {};
+      const { claims, record } = await gatewaySpend.readAccount(uid);
+      return {
+        ...gatewaySpend.applyGatewaySpend(claims, record),
+        sc_cp_spent_usd: gatewaySpend.spentUsd(record),
+        sc_cp_day: record.sc_cp_day,
+        sc_cp_cap: record.sc_cp_cap,
+      };
     });
-  const patchClaims =
-    deps.patchClaims ||
-    ((uid, mutator) => require("./billing-ledger").patchUserClaims(uid, mutator));
+  const patchRecord = deps.patchRecord || gatewaySpend.patchGatewayRecord;
   const claimsLedger =
     deps.claimsLedger || (() => require("./firebase-off").skipFirestore());
 
   const holds = new Map();
   /** Charges landed per account, to spot one that lands while claims are being read. */
   const settledUsd = new Map();
+  /** Each account's newest charge here. Its tag stays in the claims until the next one. */
+  const newest = new Map();
   /** Settles waiting to be retried: hold id → run now. */
   const waiting = new Map();
   /** Retries that have started and not finished. */
@@ -126,6 +132,8 @@ function createCreditBilling(deps = {}) {
     if (feeMode === "savings_cap") fee = Math.min(fee, Math.max(0, Number(savedUsd) || 0));
     return roundUsd(list + fee);
   }
+  /** No account left to charge, or a write that did land (claims_patch_unverified). */
+  const hopeless = (err) => ["auth/user-not-found", "claims_patch_unverified"].includes(err?.code);
   const retryDelaysMs = deps.retryDelaysMs || [5_000, 30_000, 120_000];
   const now = deps.now || Date.now;
   // A hold a crashed or abandoned request never settled stops reserving balance after this
@@ -215,19 +223,23 @@ function createCreditBilling(deps = {}) {
   async function settle(id, actualUsd, meta = {}) {
     const h = holds.get(id);
     if (!h || h.settling) return { charged_usd: 0, already: true };
-    const want = chargeFor(actualUsd, meta?.saved_list_usd);
+    const cost = chargeFor(actualUsd, meta?.saved_list_usd);
+    // The hold is the most the caller agreed to (balance, daily cap): we absorb anything above it.
+    const want = Math.min(cost, h.amount_usd);
+    if (want < cost) console.error("[cp] charge capped at hold", meta?.request_id || id, `usd=${cost}`, `held=${want}`);
     if (!(want > 0)) {
       holds.delete(id);
       return { charged_usd: 0 };
     }
     // The hold stays until the charge lands, so the same dollars cannot be held again meanwhile.
     h.settling = true;
+    h.request_id = meta?.request_id;
     try {
       return { charged_usd: await charge(id, h, want) };
     } catch (err) {
-      // A conflict or throttle passes: keep the hold and try again later. charge() is safe to
-      // repeat, so a write that landed before the conflict was reported is not charged twice.
-      if (err?.code === "claims_patch_conflict") retryLater(id, h, want, meta);
+      // A conflict, throttle or network error passes: keep the hold and try again later. charge()
+      // is safe to repeat, so a write that landed before the error is not charged twice.
+      if (!hopeless(err)) retryLater(id, h, want, meta);
       else holds.delete(id);
       throw err;
     }
@@ -257,7 +269,7 @@ function createCreditBilling(deps = {}) {
         }
         console.log("[cp] settle recovered", meta?.request_id || id, `usd=${usd}`);
       } catch (err) {
-        if (err?.code === "claims_patch_conflict") return retryLater(id, h, want, meta, attempt + 1);
+        if (!hopeless(err)) return retryLater(id, h, want, meta, attempt + 1);
         holds.delete(id);
         console.error("[cp] settle abandoned", meta?.request_id || id, `usd=${want}`, err?.code || err?.message);
       }
@@ -276,7 +288,7 @@ function createCreditBilling(deps = {}) {
   }
 
   /**
-   * Debit the balance and add to today's spend; returns what was actually charged. Safe to
+   * Add to the account's gateway spend; returns what was actually charged. Safe to
    * repeat: the charge's tag is written with the day's spend (sc_cp_day.t), and a charge whose
    * tag is already there is not applied again. A tag is kept until its hold is gone, which is
    * when the charge is confirmed or given up, so later charges cannot push it out.
@@ -285,22 +297,35 @@ function createCreditBilling(deps = {}) {
     const tag = tagOf(id);
     let charged = 0;
     const today = dayKey();
-    await patchClaims(h.uid, (live) => {
+    let last;
+    let lost = false;
+    const view = await getClaims(h.uid);
+    const credit = (Number(view.sc_credit_balance_usd) || 0) + gatewaySpend.spentUsd(view);
+    await patchRecord(h.uid, (live) => {
       const tags = Array.isArray(live.sc_cp_day?.t) ? live.sc_cp_day.t : [];
       if (tags.includes(tag)) {
         charged = h.charged_usd;
         return live;
       }
-      const balance = Number(live.sc_credit_balance_usd) || 0;
+      // Claims have no conditional writes: a second gateway process could write back a copy it
+      // read before our last charge, which undoes it. So could deleting the record.
+      last = newest.get(h.uid);
+      lost = Boolean(last) && !tags.includes(last.tag);
+      const spent = gatewaySpend.spentUsd(live);
       const open = new Set([...holds.keys()].map(tagOf));
-      h.charged_usd = charged = roundUsd(Math.min(want, Math.max(0, balance)));
+      h.charged_usd = charged = roundUsd(Math.min(want, Math.max(0, credit - spent)));
+      h.short_usd = roundUsd(want - charged);
       return {
         ...live,
-        sc_credit_balance_usd: roundUsd(balance - charged),
+        sc_cp_spent_usd: roundUsd(spent + charged),
         sc_cp_day: { d: today, u: roundUsd(daySpendUsd(live, today) + charged), t: [...tags.filter((t) => open.has(t)), tag] },
       };
     });
     holds.delete(id);
+    if (lost) console.error("[cp] charge overwritten", last.request_id, `usd=${last.usd}`);
+    newest.set(h.uid, { tag, usd: charged, request_id: h.request_id || id });
+    // Another process spent the balance after the hold was placed (compression on the API app).
+    if (h.short_usd > 0) console.error("[cp] charge short", h.request_id || id, `usd=${want}`, `charged=${charged}`);
     settledUsd.set(h.uid, (settledUsd.get(h.uid) || 0) + charged);
     return charged;
   }
@@ -310,7 +335,7 @@ function createCreditBilling(deps = {}) {
     if (!holds.get(id)?.settling) holds.delete(id);
   }
 
-  return { hold, settle, release, drain, outstanding, claims: getClaims, patch: patchClaims, _holds: holds };
+  return { hold, settle, release, drain, outstanding, claims: getClaims, patchRecord, _holds: holds };
 }
 
 let _billing = null;

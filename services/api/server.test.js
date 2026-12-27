@@ -47,6 +47,12 @@ test("unknown routes are JSON 404, not marketing HTML", async (context) => {
 });
 
 test("Fly health identifies its runtime without changing the Vercel fallback", async (context) => {
+  const firestore = process.env.SUPERCOMPRESS_USE_FIRESTORE;
+  context.after(() => {
+    if (firestore === undefined) delete process.env.SUPERCOMPRESS_USE_FIRESTORE;
+    else process.env.SUPERCOMPRESS_USE_FIRESTORE = firestore;
+  });
+  delete process.env.SUPERCOMPRESS_USE_FIRESTORE;
   const previous = process.env.FLY_APP_NAME;
   context.after(() => {
     if (previous === undefined) delete process.env.FLY_APP_NAME;
@@ -54,7 +60,16 @@ test("Fly health identifies its runtime without changing the Vercel fallback", a
   });
   process.env.FLY_APP_NAME = "supercompress-api";
   const response = await fetch(`${await serve(context)}/health`);
-  assert.equal((await response.json()).service, "supercompress-fly");
+  const text = await response.text();
+  assert.equal(JSON.parse(text).service, "supercompress-fly");
+  // deploy-gateway.sh greps the raw reply for this and refuses to deploy without it.
+  const [, wanted] = /grep -q '([^']+)'; then\n  echo "supercompress-api does not/.exec(
+    require("node:fs").readFileSync(require("node:path").join(__dirname, "../../scripts/deploy-gateway.sh"), "utf8")
+  );
+  assert.ok(text.includes(wanted));
+  // The Firestore ledger does not subtract gateway spend, so the gateway must not deploy beside it.
+  process.env.SUPERCOMPRESS_USE_FIRESTORE = "1";
+  assert.ok(!(await (await fetch(`${await serve(context)}/health`)).text()).includes(wanted));
 });
 
 test("malformed route escapes return 400 without killing the server", async (context) => {
