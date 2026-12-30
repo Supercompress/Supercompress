@@ -220,15 +220,21 @@ else wrote or deleted the account's `sc_gw_` record (a second gateway machine, o
 
 - Bad API release after the gateway launched: roll back only to a release whose `/health` says
   `"gateway_spend": true`. To go further back, fold gateway spend into the account balances first:
-  1. Stop `supercompress-gateway`, then `supercompress-api`, and wait for both to exit. Account writes are
-     not conditional, so a top-up or charge during the conversion would be lost. Stripe retries webhooks.
-  2. For every account with an `sc_gw_` user, save uid, credit, spend and target (credit - spend) to a private
-     file outside the repo. Finish the file before changing anything, and never regenerate it after step 3 starts.
+  1. Announce the downtime: compression, sign-in and billing calls to the API fail until step 5. Run
+     `flyctl scale count 0 -a supercompress-gateway`, then the same for `supercompress-api`, and check
+     `flyctl machine list` is empty for both. Stopping the machines is not enough: Fly starts a stopped one
+     on the next request, and a top-up or charge during the conversion would be overwritten. Stripe retries
+     webhooks it could not deliver.
+  2. For every `sc_gw_` user with `sc_cp_spent_usd` above 0, save uid, credit, spend and target (credit -
+     spend) to a private file outside the repo. Leave out users with no spend: some only hold a daily cap, and
+     writing a balance to an account that has none can move it from metered to prepaid billing. Finish the
+     file before changing anything, and never regenerate it after step 3 starts.
   3. For each row, set `sc_credit_balance_usd` to the saved target, then `sc_cp_spent_usd` to 0. Keep
      every other claim: a claims write replaces them all. Mark the row done.
   4. If interrupted, repeat step 3 from the same file for rows not marked done. It writes saved values rather
-     than subtracting, so repeating is safe. Do not start either app until every row is done.
-  5. Check each row reads back as target and 0, then deploy the older API release. Leave the gateway off.
+     than subtracting, so repeating is safe. Keep both apps at 0 until every row is done.
+  5. Check each row reads back as target and 0, then deploy the older API release with `--ha=false` (one
+     machine). Leave the gateway at 0.
 - Bad gateway release: `flyctl releases -a supercompress-gateway`, then
   `flyctl deploy -a supercompress-gateway --image <previous image>`. Holds in flight are lost
   with the old process (nothing was charged for them); settled charges are already on the gateway record.
