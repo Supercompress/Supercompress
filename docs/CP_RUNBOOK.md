@@ -220,16 +220,17 @@ else wrote or deleted the account's `sc_gw_` record (a second gateway machine, o
 
 - Bad API release after the gateway launched: roll back only to a release whose `/health` says
   `"gateway_spend": true`. To go further back, fold gateway spend into the account balances first:
-  1. Announce the downtime: compression, sign-in and billing calls to the API fail until step 5. List the
-     machines with `flyctl machine list -a supercompress-gateway` and `flyctl machine list -a supercompress-api`.
-     Run `flyctl machine destroy <id> -a <app> --force` on every gateway machine, then on the API's web machine.
-     Do not use `flyctl scale count 0` on the API: it could also remove `sc-conversion-daily`, the reminder-email
-     machine (`POWER_QUOTA_REMINDERS.md`), which a deploy does not recreate. List both apps again: that machine is
-     the only one that may remain, and it must be stopped. It writes account claims too, so begin just after its
-     daily run and finish before the next (`flyctl machine status <id> -a supercompress-api` shows its events). If it
-     runs partway through, compare every account it touched with the file. Stopping the web machines is not enough: Fly starts a stopped one
-     on the next request, and a top-up or charge during the conversion would be overwritten. Stripe retries
-     webhooks it could not deliver.
+  1. Announce the downtime: compression, sign-in and billing calls to the API fail until step 5. Then:
+     - Put `sc-conversion-daily`, the reminder-email machine, in dry-run mode, because a live run writes account
+       claims. Let any run in progress finish, note whether its command has `--send`, then update it without
+       `--send` (commands in `POWER_QUOTA_REMINDERS.md`). Stopping it does not cancel its daily schedule.
+     - List the machines with `flyctl machine list -a supercompress-gateway` and
+       `flyctl machine list -a supercompress-api`. Run `flyctl machine destroy <id> -a <app> --force` on every
+       gateway machine, then on the API's web machine. Do not use `flyctl scale count 0` on the API: it could
+       also remove `sc-conversion-daily`, which a deploy does not recreate.
+     - List both apps again: only `sc-conversion-daily` may remain. Stopping the web machines is not enough: Fly
+       starts a stopped one on the next request, and a top-up or charge during the conversion would be
+       overwritten. Stripe retries webhooks it could not deliver.
   2. For every `sc_gw_` user with `sc_cp_spent_usd` above 0, save uid, credit, spend and target (credit -
      spend) to a private file outside the repo. Leave out users with no spend: some only hold a daily cap, and
      writing a balance to an account that has none can move it from metered to prepaid billing. Finish the
@@ -240,7 +241,7 @@ else wrote or deleted the account's `sc_gw_` record (a second gateway machine, o
      than subtracting, so repeating is safe. Keep both apps down until every row is done.
   5. Check each row reads back as target and 0, then deploy the older API release with `--ha=false` (one
      machine). Check that a web machine is running and that `sc-conversion-daily` still has its own command and
-     schedule. Leave the gateway off.
+     schedule. Put `--send` back if it was on. Leave the gateway off.
 - Bad gateway release: `flyctl releases -a supercompress-gateway`, then
   `flyctl deploy -a supercompress-gateway --image <previous image>`. Holds in flight are lost
   with the old process (nothing was charged for them); settled charges are already on the gateway record.
