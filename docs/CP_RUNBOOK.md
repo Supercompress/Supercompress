@@ -220,9 +220,14 @@ else wrote or deleted the account's `sc_gw_` record (a second gateway machine, o
 
 - Bad API release after the gateway launched: roll back only to a release whose `/health` says
   `"gateway_spend": true`. To go further back, fold gateway spend into the account balances first:
-  1. Announce the downtime: compression, sign-in and billing calls to the API fail until step 5. Run
-     `flyctl scale count 0 -a supercompress-gateway`, then the same for `supercompress-api`, and check
-     `flyctl machine list` is empty for both. Stopping the machines is not enough: Fly starts a stopped one
+  1. Announce the downtime: compression, sign-in and billing calls to the API fail until step 5. List the
+     machines with `flyctl machine list -a supercompress-gateway` and `flyctl machine list -a supercompress-api`.
+     Run `flyctl machine destroy <id> -a <app> --force` on every gateway machine, then on the API's web machine.
+     Do not use `flyctl scale count 0` on the API: it could also remove `sc-conversion-daily`, the reminder-email
+     machine (`POWER_QUOTA_REMINDERS.md`), which a deploy does not recreate. List both apps again: that machine is
+     the only one that may remain, and it must be stopped. It writes account claims too, so begin just after its
+     daily run and finish before the next (`flyctl machine status <id> -a supercompress-api` shows its events). If it
+     runs partway through, compare every account it touched with the file. Stopping the web machines is not enough: Fly starts a stopped one
      on the next request, and a top-up or charge during the conversion would be overwritten. Stripe retries
      webhooks it could not deliver.
   2. For every `sc_gw_` user with `sc_cp_spent_usd` above 0, save uid, credit, spend and target (credit -
@@ -232,9 +237,10 @@ else wrote or deleted the account's `sc_gw_` record (a second gateway machine, o
   3. For each row, set `sc_credit_balance_usd` to the saved target, then `sc_cp_spent_usd` to 0. Keep
      every other claim: a claims write replaces them all. Mark the row done.
   4. If interrupted, repeat step 3 from the same file for rows not marked done. It writes saved values rather
-     than subtracting, so repeating is safe. Keep both apps at 0 until every row is done.
+     than subtracting, so repeating is safe. Keep both apps down until every row is done.
   5. Check each row reads back as target and 0, then deploy the older API release with `--ha=false` (one
-     machine). Leave the gateway at 0.
+     machine). Check that a web machine is running and that `sc-conversion-daily` still has its own command and
+     schedule. Leave the gateway off.
 - Bad gateway release: `flyctl releases -a supercompress-gateway`, then
   `flyctl deploy -a supercompress-gateway --image <previous image>`. Holds in flight are lost
   with the old process (nothing was charged for them); settled charges are already on the gateway record.
