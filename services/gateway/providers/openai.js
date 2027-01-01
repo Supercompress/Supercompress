@@ -126,6 +126,13 @@ function createOpenAIProvider(options = {}) {
       if (options.auth === "api-key") headers["api-key"] = apiKey;
       else headers.Authorization = `Bearer ${apiKey}`;
     }
+    try {
+      if (new URL(url).hostname.toLowerCase() === "api.perplexity.ai") {
+        headers["X-Pplx-Integration"] = "supercompress";
+      }
+    } catch {
+      /* ignore non-URL test fixtures */
+    }
     const { res, done, isTimedOut } = await fetchUpstream(
       fetchImpl,
       url,
