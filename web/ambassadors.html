@@ -171,15 +171,6 @@
     .error:empty { display: none; }
     .stack > * + * { margin-top: 16px; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-    .link { flex: 1; min-width: 0; overflow-wrap: anywhere; background: #f7f5f2; border: 1px solid #e8e4dd; border-radius: 8px; padding: 10px 14px; font: 15px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 24px 0; }
-    .stats dt { color: #4b5567; font-size: 14px; }
-    .stats dd { margin: 2px 0 0; font-size: 30px; line-height: 1.2; letter-spacing: -.045em; color: #0f1729; font-variant-numeric: tabular-nums; }
-    .pays { width: 100%; border-collapse: collapse; margin: 10px 0 28px; font-variant-numeric: tabular-nums; }
-    .pays th { text-align: left; font-weight: 400; font-size: 14px; color: #4b5567; padding: 8px 8px 8px 0; }
-    .pays td { border-top: 1px solid #e8e4dd; padding: 10px 8px 10px 0; font-size: 15px; }
-    .kit { border: 1px solid #e8e4dd; border-radius: 8px; padding: 14px; }
-    .kit p { white-space: pre-line; font-size: 15px; margin-bottom: 12px; overflow-wrap: anywhere; }
     .terms { max-width: 760px; }
     .terms dl { margin: 24px 0 0; }
     .terms dt { font-weight: 500; margin-top: 20px; }
@@ -193,7 +184,6 @@
       .card { padding: 20px; }
       section { padding: 40px 0; }
     }
-    @media (max-width: 480px) { .stats { grid-template-columns: 1fr 1fr; } }
     @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
   </style>
 </head>
@@ -201,7 +191,7 @@
 <div class="wrap">
   <header>
     <a class="logo" href="/"><img src="/assets/img/logo-chevrons.png" alt="" />SuperCompress</a>
-    <button class="btn alt small" id="signout" type="button" hidden>Sign out</button>
+    <nav class="row"><a class="btn alt small" id="dash" href="/ambassadors/dashboard">Ambassador sign in</a><button class="btn alt small" id="signout" type="button" hidden>Sign out</button></nav>
   </header>
 
   <main>
@@ -237,7 +227,7 @@
           <ol>
             <li>Sign in and pick your link.</li>
             <li>We review it and email you.</li>
-            <li>Share your link and see what you've earned on this page.</li>
+            <li>Share your link, and see visitors, customers and earnings on <a href="/ambassadors/dashboard?example">your dashboard</a>.</li>
           </ol>
         </div>
         <div class="card">
@@ -245,7 +235,7 @@
 
           <div id="signed-out" class="stack" hidden>
             <h3>Sign in to apply</h3>
-            <p class="muted">Use the account that should get the credits. Already an ambassador? This opens your earnings.</p>
+            <p class="muted">Use the account that should get the credits. Already an ambassador? This opens your dashboard.</p>
             <button class="btn" id="google" type="button">Continue with Google</button>
             <p class="muted">Prefer email? <a href="/dashboard?signup=1">Sign in on the dashboard</a>, then come back here.</p>
           </div>
@@ -275,36 +265,6 @@
           <div id="pending" class="stack" hidden>
             <h3>We have your application</h3>
             <p>We'll email you when it's reviewed. Your link will be <span id="pending-link" style="overflow-wrap:anywhere"></span>.</p>
-          </div>
-
-          <div id="account" hidden>
-            <h3 id="acc-title">Your link</h3>
-            <div class="row" style="margin-top:12px"><div class="link" id="acc-link"></div><button class="btn small" id="copy" type="button">Copy link</button></div>
-            <p class="error" id="stats-error"></p>
-            <dl class="stats" id="stats">
-              <div><dt>Ready to pay out</dt><dd id="s-payable"></dd></div>
-              <div><dt>In the 30-day hold</dt><dd id="s-pending"></dd></div>
-              <div><dt>Paid out</dt><dd id="s-paid"></dd></div>
-              <div><dt>Paying customers</dt><dd id="s-paying"></dd></div>
-              <div><dt>On free trial</dt><dd id="s-trialing"></dd></div>
-              <div><dt>Free credits a month</dt><dd id="s-credits"></dd></div>
-            </dl>
-            <h3>Payments</h3>
-            <p class="muted" id="pay-none" style="margin:6px 0 24px">Nothing yet. When someone you sent pays for Pro, it shows here and we email you.</p>
-            <table class="pays" id="pays" hidden><thead><tr><th>Customer paid</th><th>You earn</th><th>Refund window ends</th></tr></thead><tbody></tbody></table>
-            <form id="payout">
-              <div class="field" style="margin:0">
-                <label for="p-email">PayPal email for payouts</label>
-                <div class="row"><input id="p-email" type="email" required maxlength="100" style="flex:1;width:auto;min-width:200px" /><button class="btn alt small" type="submit">Save</button></div>
-              </div>
-            </form>
-            <h3 style="margin-top:28px">Words you can use</h3>
-            <p class="muted" style="margin:6px 0 14px">Change them to sound like you. Keep the line that says you get paid.</p>
-            <div id="kit" class="stack"></div>
-            <h3 style="margin-top:28px">An image with your link</h3>
-            <p class="muted" style="margin:6px 0 14px">Square, 1080 by 1080. It already says you earn a commission.</p>
-            <canvas id="share" width="1080" height="1080" role="img" aria-label="Share image with your link" style="display:block;width:100%;max-width:340px;border:1px solid #e8e4dd;border-radius:12px"></canvas>
-            <button class="btn alt small" id="share-save" type="button" style="margin-top:12px">Download image</button>
           </div>
 
           <p class="error" id="error" role="alert"></p>
@@ -396,6 +356,6 @@
   input.addEventListener("input", paint); window.addEventListener("resize", paint); paint();
 })();
 </script>
-<script type="module" src="/assets/js/ambassadors-page.js?v=3"></script>
+<script type="module" src="/assets/js/ambassadors-page.js?v=4"></script>
 </body>
 </html>

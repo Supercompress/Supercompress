@@ -66,6 +66,7 @@
       const payload = JSON.stringify({
         action: "track",
         ref: refSlug,
+        source: (getParam("s") || "").toLowerCase().slice(0, 20) || null, // ?s=youtube, set in the dashboard
         page: window.location.pathname,
         referrer: document.referrer || null,
         ts: new Date().toISOString(),

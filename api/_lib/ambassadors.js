@@ -7,6 +7,7 @@
  * Durable without Firestore:
  *   amb_<code>         Firebase Auth stub user (no email, cannot sign in). Its uid reserves the
  *                      code; claim sc_amb_rec holds the application, status and payout total.
+ *   ambv_<code>        another stub, holding daily visitor counts (ambassador-audience.js).
  *   sc_amb             on the ambassador's own account: { c: code, m: millions of tokens a month }.
  *                      m is only present while the ambassador is active (stripe.js freeAllowance).
  *   sc_ref             on a referred account (onboarding.js saveRef), copied to the Pro
@@ -23,6 +24,7 @@
 const COMMISSION_PCT = 30;
 const MAX_PAYMENTS = 12; // commission covers each customer's first 12 monthly Pro payments
 const HOLD_DAYS = 30; // refund window before a commission can be paid out
+const PAYOUTS_KEPT = 12; // in the record's history; the total is kept forever
 const MAX_CREDITS_M = 100_000; // 100B tokens/month: a typo guard, not a policy
 const STUB_PREFIX = "amb_";
 const SITE = "https://www.supercompress.dev";
@@ -93,6 +95,7 @@ function publicRecord(code, rec) {
     link: `${SITE}/c/${code}`,
     status: rec.s,
     credits_m: rec.s === "active" ? Number(rec.m) || 0 : 0,
+    payouts: (rec.h || []).map(([at, cents]) => ({ at, cents })).reverse(),
     payout_email: rec.y || "",
     url: rec.w || "",
     applied_at: rec.t ? new Date(rec.t * 1000).toISOString() : null,
@@ -248,13 +251,20 @@ async function earnings(stripe, code, rec, now = nowSec()) {
   const subs = found.filter((s) => proPlan.isProSubscription(s) && s.metadata?.user_id !== rec.u);
   const out = { trialing: 0, paying: 0, customers_paid: 0, earned_cents: 0, pending_cents: 0 };
   const paidCustomers = new Set();
-  const byPerson = new Map(); // our user id, so cancelling and coming back doesn't restart the 12
+  const people = new Map(); // by our user id, so cancelling and coming back doesn't restart the 12
   const chargesByCustomer = new Map();
   // ponytail: two Stripe calls per referred customer, in series. Batch this once an ambassador
   // brings in hundreds of customers.
   for (const sub of subs) {
     if (sub.status === "trialing") out.trialing += 1;
     if (sub.status === "active") out.paying += 1;
+    const person = sub.metadata?.user_id || idOf(sub.customer);
+    const who = people.get(person) || { since: sub.created || 0, status: "ended", hits: [] };
+    people.set(person, who);
+    who.since = Math.min(who.since, sub.created || 0);
+    if (sub.status === "active") who.status = "paying";
+    else if (who.status !== "paying" && sub.status === "trialing") who.status = "trial";
+    else if (who.status === "ended" && sub.status === "past_due") who.status = "late";
     const invoices = await collect(
       stripe.invoices.list({ subscription: sub.id, status: "paid", limit: 100, expand: ["data.payments"] })
     );
@@ -267,13 +277,13 @@ async function earnings(stripe, code, rec, now = nowSec()) {
     for (const invoice of invoices) {
       if (!(invoice.amount_paid > 0)) continue;
       const hit = invoiceCommission(invoice, chargesByCustomer.get(customer));
-      if (!hit) continue;
-      const person = sub.metadata?.user_id || customer;
-      byPerson.set(person, [...(byPerson.get(person) || []), hit]);
+      if (hit) who.hits.push(hit);
     }
   }
   const payments = [];
-  for (const [person, hits] of byPerson) {
+  const customers = [];
+  for (const [person, { since, status, hits }] of people) {
+    let cents = 0;
     hits.sort((a, b) => a.paidAt - b.paidAt);
     for (const hit of hits.slice(0, MAX_PAYMENTS)) {
       if (rec.e && hit.paidAt > rec.e) continue;
@@ -281,13 +291,16 @@ async function earnings(stripe, code, rec, now = nowSec()) {
       if (!(hit.cents > 0)) continue;
       paidCustomers.add(person);
       out.earned_cents += hit.cents;
+      cents += hit.cents;
       const readyAt = hit.paidAt + HOLD_DAYS * 86400;
       if (readyAt > now) out.pending_cents += hit.cents;
       payments.push({ paid_at: hit.paidAt, ready_at: readyAt, cents: hit.cents });
     }
+    customers.push({ since, status, payments: Math.min(hits.length, MAX_PAYMENTS), cents });
   }
   // Newest first, with nothing that identifies the customer.
-  out.payments = payments.sort((a, b) => b.paid_at - a.paid_at).slice(0, 24);
+  out.payments = payments.sort((a, b) => b.paid_at - a.paid_at).slice(0, 500);
+  out.customers = customers.sort((a, b) => b.since - a.since).slice(0, 200);
   out.customers_paid = paidCustomers.size;
   out.paid_out_cents = Number(rec.paid) || 0;
   // A refund after a payout makes this negative; it carries over against the next commissions.
@@ -326,7 +339,7 @@ Someone signed up through your link and just paid for Pro. ${share} of that is y
 
 It's ready to pay out after the ${HOLD_DAYS}-day refund window. You keep earning ${COMMISSION_PCT}% of their first ${MAX_PAYMENTS} monthly payments.
 
-See it here: ${SITE}/ambassadors
+See it here: ${SITE}/ambassadors/dashboard
 
 Thank you for sharing it.
 
@@ -348,10 +361,12 @@ async function recordPayout(stripe, rawCode, amountCents, paidBeforeCents) {
     const r = live.sc_amb_rec;
     stale = (Number(r.paid) || 0) !== Number(paidBeforeCents);
     if (stale) return live;
-    return { ...live, sc_amb_rec: { ...r, paid: (Number(r.paid) || 0) + amount, pt: nowSec() } };
+    const { p, ...kept } = r; // the pitch makes room for the history under the 1000 byte cap
+    const h = [...(r.h || []), [nowSec(), amount]].slice(-PAYOUTS_KEPT);
+    return { ...live, sc_amb_rec: { ...kept, h, paid: (Number(r.paid) || 0) + amount, pt: nowSec() } };
   });
   if (stale) throw fail(409, "This payout was already recorded. Refresh the page.");
-  return { code, paid_out_cents: (Number(rec.paid) || 0) + amount };
+  return { code, uid: rec.u, amount_cents: amount, paid_out_cents: (Number(rec.paid) || 0) + amount };
 }
 
 /** Every application and ambassador, with signup counts per code. Founder only. */

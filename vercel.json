@@ -1831,6 +1831,10 @@
       "destination": "/research.html"
     },
     {
+      "source": "/ambassadors/dashboard",
+      "destination": "/ambassador-dashboard.html"
+    },
+    {
       "source": "/ambassadors",
       "destination": "/ambassadors.html"
     },

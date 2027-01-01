@@ -273,3 +273,71 @@ describe("payouts", () => {
     assert.deepEqual([row.code, row.signups, row.email, row.stats], ["maya", 1, "maya-uid@example.com", null]);
   });
 });
+
+describe("dashboard numbers", () => {
+  const audience = require("./ambassador-audience");
+  const join = async () => { await amb.apply(person("maya-uid"), form); await amb.activate("maya", 0); };
+  beforeEach(() => audience.resetForTests());
+
+  it("counts visitors for active codes only, by channel, and survives a flush", async () => {
+    await amb.apply(person("maya-uid"), form);
+    assert.equal(await audience.recordVisit({ ref: "maya", ip: "1" }), false, "not approved yet");
+    audience.resetForTests();
+    await amb.activate("maya", 0);
+    assert.equal(await audience.recordVisit({ ref: "Maya", source: "youtube", ip: "1" }), true);
+    assert.equal(await audience.recordVisit({ ref: "maya", source: "<script>", ip: "2" }), true);
+    assert.equal(await audience.recordVisit({ ref: "maya", ip: "3", agent: "Twitterbot/1.0" }), false);
+    assert.equal(await audience.recordVisit({ ref: "nobody", ip: "1" }), false);
+    assert.equal((await audience.visits("maya")).total, 2, "counts show before they are written");
+    await audience.flush();
+    await audience.recordVisit({ ref: "maya", source: "youtube", ip: "4" });
+    await audience.flush();
+    const v = await audience.visits("maya");
+    assert.deepEqual([v.total, v.days.length, v.days.at(-1).n, v.sources], [3, 30, 3, [{ name: "youtube", n: 2 }]]);
+    assert.ok(!JSON.stringify(claims("ambv_maya")).includes("script"));
+  });
+  it("caps repeats from one address", async () => {
+    await join();
+    for (let i = 0; i < 20; i++) await audience.recordVisit({ ref: "maya", ip: "9" });
+    assert.equal((await audience.visits("maya")).total, 5);
+  });
+  it("keeps a month of daily counts under the claims cap and drops older days", async () => {
+    await join();
+    const day = Math.floor(Date.now() / 86_400_000);
+    users.set("ambv_maya", { uid: "ambv_maya", customClaims: { sc_amb_v: {
+      t: 9e6, d: Object.fromEntries(Array.from({ length: 31 }, (_, i) => [day - 31 + i, 99999])),
+      s: Object.fromEntries(audience.SOURCES.map((k) => [k, 999999])),
+    } } });
+    await audience.recordVisit({ ref: "maya", ip: "1" });
+    await audience.flush();
+    const d = claims("ambv_maya").sc_amb_v.d;
+    assert.deepEqual([d[day], Object.keys(d).length], [1, 30]);
+  });
+  it("counts signups by day without the ambassador's own account", async () => {
+    await join();
+    const at = (ago) => ({ creationTime: new Date(Date.now() - ago * DAY * 1000).toUTCString() });
+    for (const [uid, ago] of [["a", 0], ["b", 3], ["c", 90], ["maya-uid", 0]]) {
+      users.set(uid, { ...(users.get(uid) || { uid }), metadata: at(ago), customClaims: { ...(users.get(uid)?.customClaims || {}), sc_ref: "maya" } });
+    }
+    const s = await audience.signups("maya", "maya-uid");
+    assert.deepEqual([s.total, s.days.at(-1).n, s.days.at(-4).n], [3, 1, 1]);
+  });
+  it("shows each customer's progress without saying who they are", async () => {
+    const { customers } = await amb.earnings(fakeStripe([
+      { uid: "fan", paid: 1000, ageDays: 70, status: "canceled" }, { uid: "fan", paid: 1000, ageDays: 2 },
+      { uid: "new", paid: 0, ageDays: 1, status: "trialing" },
+    ]), "maya", { u: "maya-uid", s: "active" });
+    assert.deepEqual(customers, [
+      { since: 0, status: "paying", payments: 2, cents: 600 },
+      { since: 0, status: "trial", payments: 0, cents: 0 },
+    ]);
+  });
+  it("keeps the last 12 payouts and the full total within the claims cap", async () => {
+    await amb.apply(person("maya-uid"), { ...form, pitch: "x".repeat(400), url: `https://example.com/${"a".repeat(135)}` });
+    await amb.activate("maya", 0);
+    const stripe = fakeStripe([{ paid: 100000, ageDays: 40 }]);
+    for (let i = 0; i < 14; i++) await amb.recordPayout(stripe, "maya", 100, i * 100);
+    const rec = await amb.loadRecord("maya");
+    assert.deepEqual([rec.paid, amb.publicRecord("maya", rec).payouts.length], [1400, 12]);
+  });
+});

@@ -249,6 +249,8 @@ if (require.main === module) {
         await server.settled();
         await require("../../api/_lib/cp-billing").processCreditBilling().drain().catch(() => {});
         await require("../gateway/http").getProcessActivity().flush();
+      } else {
+        await require("../../api/_lib/ambassador-audience").flush().catch(() => {});
       }
       process.exit(0);
     });

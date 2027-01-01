@@ -17,6 +17,16 @@ const amb = require("./_lib/ambassadors");
 
 const EARNINGS_CACHE_MS = 5 * 60 * 1000;
 const earningsCache = new Map();
+const audience = require("./_lib/ambassador-audience");
+
+/** The ambassador's own free compression this month. */
+function creditsView(claims) {
+  const month = new Date().toISOString().slice(0, 7);
+  return {
+    used: claims.sc_usage?.month === month ? Number(claims.sc_usage.tokens_in) || 0 : 0,
+    allowance: require("./_lib/stripe").freeAllowance(claims),
+  };
+}
 
 async function myView(owner) {
   const terms = { commission_pct: amb.COMMISSION_PCT, hold_days: amb.HOLD_DAYS, max_payments: amb.MAX_PAYMENTS };
@@ -38,7 +48,16 @@ async function myView(owner) {
       hit = { stats: null };
     }
   }
-  return { ambassador, terms, stats: hit.stats };
+  // Visitor and signup counts are extra: the page still shows money if they fail.
+  const soft = (run) => run.catch((err) => {
+    console.warn("ambassador audience failed:", code, err.message || err);
+    return null;
+  });
+  const [visitors, signups] = await Promise.all([
+    soft(audience.visits(code)),
+    soft(audience.signups(code, owner.uid)),
+  ]);
+  return { ambassador, terms, stats: hit.stats, visitors, signups, credits: creditsView(owner.customClaims || {}) };
 }
 
 /** Mail is best effort: a failed send never fails the action behind it. */
@@ -56,7 +75,28 @@ async function founderAction(action, body) {
   if (action === "pause") return amb.pause(body.code);
   if (action === "decline") return amb.decline(body.code);
   if (action === "record_payout") {
-    return amb.recordPayout(stripe(), body.code, body.amount_cents, body.paid_before_cents);
+    const { uid, ...paid } = await amb.recordPayout(stripe(), body.code, body.amount_cents, body.paid_before_cents);
+    const person = await require("firebase-admin").auth().getUser(uid).catch(() => null);
+    if (person?.email) {
+      const sum = `$${(paid.amount_cents / 100).toFixed(2)}`;
+      await notify(
+        person.email,
+        `We sent you ${sum}`,
+        `Hey,
+
+Your ambassador payout of ${sum} is on its way to your PayPal.
+
+That makes $${(paid.paid_out_cents / 100).toFixed(2)} so far. The full list is here: https://www.supercompress.dev/ambassadors/dashboard
+
+If it hasn't arrived in a couple of days, reply and we'll look into it.
+
+Thank you for sharing SuperCompress.
+
+Arjun`,
+        `ambassador-payout-${paid.code}-${paid.paid_out_cents}`
+      );
+    }
+    return paid;
   }
   const { uid, newly_approved, ...result } = await amb.activate(body.code, body.credits_m);
   if (newly_approved) {
@@ -76,7 +116,7 @@ You earn ${amb.COMMISSION_PCT}% of every Pro payment from people who sign up thr
 
 They get something too: 5M free tokens a month for their first 30 days, instead of 1M.
 
-${credits}Your earnings and payout details are here: https://www.supercompress.dev/ambassadors
+${credits}Your dashboard has your earnings, posts you can copy and images with your link: https://www.supercompress.dev/ambassadors/dashboard
 
 One rule: whenever you share it, say you get paid. You can paste this next to the link:
 "I earn a commission if you sign up through this."
