@@ -8,7 +8,7 @@ import {
   setPersistence,
   browserLocalPersistence,
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { createOnboardingController } from "./dashboard-onboarding.js?v=7";
+import { createOnboardingController } from "./dashboard-onboarding.js?v=8";
 
 const API_BASE = window.SC_API_BASE || "";
 

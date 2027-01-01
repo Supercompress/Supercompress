@@ -241,11 +241,16 @@ test("released copy and structured data use 1M, retaining history and incidental
   assert.doesNotMatch(onboardingSource, /bonus_tokens|onboarding-claim|10,000|30,000|earn free tokens|claim.*free tokens/i);
 });
 
-test("signup and billing copy never promise a free monthly plan to new accounts", () => {
+test("signup copy matches the free-tier switch the API deploys with", () => {
   const html = fs.readFileSync(path.join(__dirname, "../../dashboard.html"), "utf8");
-  assert.doesNotMatch(dashboardSource, /1M free tokens/);
-  assert.doesNotMatch(html, /Get your free API key|Create free account/);
+  const fly = fs.readFileSync(path.join(__dirname, "../../../fly.api.toml"), "utf8");
+  const freeTier = /^\s*SC_PAYWALL = "0"$/m.test(fly);
+  const free = /1M free tokens a month, no card/;
+  const trial = /7-day free trial, then \$10\/mo\. Card required/;
+  for (const source of [html, dashboardSource]) {
+    assert.match(source, freeTier ? free : trial);
+    assert.doesNotMatch(source, freeTier ? trial : free);
+  }
+  // Hidden until the API says the account has an allowance.
   assert.match(html, /<div class="dash-plan-card hidden" data-plan="free">/);
-  assert.match(html, /7-day free trial, then \$10\/mo\. Card required/);
-  assert.match(dashboardSource, /7-day free trial, then \$10\/mo\. Card required/);
 });
