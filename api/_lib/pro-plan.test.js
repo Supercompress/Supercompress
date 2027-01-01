@@ -151,3 +151,27 @@ describe("subscription → claims", () => {
     assert.equal(pro.trialEligible({ sc_trial_used: 1 }), false);
   });
 });
+
+it("New Year sale: 50% off for 3 months, Jan 6 to end of Jan 12 PT", () => {
+  const before = pro.saleState(Date.parse("2027-01-05T12:00:00Z"), {});
+  assert.equal(before.active, false);
+  assert.equal(before.upcoming, true);
+  assert.equal(before.id, "ny50");
+  const during = pro.saleState(Date.parse("2027-01-09T12:00:00Z"), {});
+  assert.equal(during.active, true);
+  assert.equal(during.percent_off, 50);
+  assert.equal(during.months, 3);
+  assert.equal(during.price_usd, 5);
+  assert.equal(during.coupon_id, "SC_NY50_3MO");
+  assert.equal(during.title, "New Year");
+  const after = pro.saleState(Date.parse("2027-01-13T08:00:00Z"), {});
+  assert.equal(after.active, false);
+  assert.equal(after.upcoming, false);
+});
+
+it("Black Friday window still resolves to the Black Friday sale", () => {
+  const s = pro.saleState(Date.parse("2026-12-01T12:00:00Z"), {});
+  assert.equal(s.active, true);
+  assert.equal(s.id, "bf1b");
+  assert.equal(s.percent_off, 60);
+});

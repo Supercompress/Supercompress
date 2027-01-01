@@ -456,7 +456,7 @@ ${tip.command || ""}
 
 ${tip.ctaUrl ? `${label}: ${tip.ctaUrl}` : ""}
 
-If you try it, reply and tell me how it went.
+${tip.close || "If you try it, reply and tell me how it went."}
 
 Arjun`);
   return { subject, text, html: textToMinimalHtml(text), to: email, tip_id: tip.id, unsubUrl: unsub };
@@ -904,6 +904,7 @@ function loadShipDigest(withinDays = 10, campaignId = "") {
       subject: entry.subject || "",
       headline: entry.headline || "",
       intro: entry.intro || "",
+      close: entry.close || "",
       source: "campaign",
     };
   }
@@ -998,7 +999,7 @@ ${digest.headline ? `${digest.headline}\n\n` : ""}${intro}
 
 ${bullets.slice(0, 6).map((b) => `- ${b}`).join("\n")}
 
-If any of this breaks for you, or there's something you want next, just reply.
+${digest.close || "If any of this breaks for you, or there's something you want next, just reply."}
 
 Arjun`);
   return {
@@ -1103,7 +1104,7 @@ function trialEndingCopy({ email, firstName, trialEnd, amountCents, discountPerc
   const subject = `Your SuperCompress Pro trial ends ${when}`;
   const text = plainCopy(`${hi},
 
-Quick heads-up: your free SuperCompress Pro trial ends on ${when}. After that it renews automatically at ${priceLabel}${pct > 0 ? " (your Black Friday price)" : ""}, and you keep 100M compressed tokens every month.
+Quick heads-up: your free SuperCompress Pro trial ends on ${when}. After that it renews automatically at ${priceLabel}${pct > 0 ? " (your sale price)" : ""}, and you keep 100M compressed tokens every month.
 
 You don't need to do anything to keep Pro.
 

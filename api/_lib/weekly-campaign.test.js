@@ -39,3 +39,13 @@ test("the ship campaign runs on Wednesday and the tip on Sunday", (t) => {
     t.mock.timers.reset();
   }
 });
+
+test("an issue can set its own closing line", () => {
+  process.env.WEEKLY_SHIP_JSON = JSON.stringify({
+    byCampaign: { "2027-W01-ship": { subject: "Sale", bullets: ["Half off"], close: "See you inside." } },
+  });
+  delete require.cache[require.resolve("./mail")];
+  const copy = require("./mail").weeklyEmailCopy({ email: "a@example.com", campaignId: "2027-W01-ship" });
+  assert.match(copy.text, /See you inside\.\n\nArjun/);
+  assert.doesNotMatch(copy.text, /If any of this breaks/);
+});

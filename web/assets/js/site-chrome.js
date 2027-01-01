@@ -31,27 +31,28 @@
   }
 })();
 
-/* Black Friday · 1B tokens sale bar. Shows only inside the sale window (midnight PT
-   Nov 29 → midnight PT Dec 6 2026); dismissible. Billing enforces the real window. */
+/* New Year sale bar. Shows only inside the sale window (midnight PT Jan 6 → midnight PT
+   Jan 13 2027, matching NEW_YEAR_SALE in api/_lib/pro-plan.js); dismissible. Billing
+   enforces the real window. */
 (() => {
-  const START = Date.parse("2026-11-29T08:00:00Z");
-  const END = Date.parse("2026-12-06T08:00:00Z");
+  const START = Date.parse("2027-01-06T08:00:00Z");
+  const END = Date.parse("2027-01-13T08:00:00Z");
   const now = Date.now();
   if (!(now >= START && now < END)) return;
   if (/^\/(onboard|dashboard)/.test(location.pathname) && document.body.classList.contains("dash-authed")) return;
   try {
-    if (sessionStorage.getItem("sc-bf1b-bar") === "x") return;
+    if (sessionStorage.getItem("sc-ny50-bar") === "x") return;
   } catch (_) {}
   const hoursLeft = Math.max(1, Math.ceil((END - now) / 3600000));
-  const when = hoursLeft <= 48 ? `${hoursLeft}h left` : "ends Sat Dec 5";
+  const when = hoursLeft <= 48 ? `${hoursLeft}h left` : "ends Tue Jan 12";
   const bar = document.createElement("div");
   bar.className = "sc-sale-bar";
   bar.setAttribute("role", "region");
-  bar.setAttribute("aria-label", "Black Friday sale");
+  bar.setAttribute("aria-label", "New Year sale");
   bar.innerHTML =
-    '<a class="sc-sale-bar-link" href="/dashboard?signup=1&utm_source=site&utm_medium=bar&utm_campaign=bf1b">' +
-    "<strong>We just passed 1 billion tokens.</strong> " +
-    '<span>Black Friday: 60% off Pro for 3 months + a 7-day free trial</span> ' +
+    '<a class="sc-sale-bar-link" href="/dashboard?signup=1&utm_source=site&utm_medium=bar&utm_campaign=ny50">' +
+    "<strong>New Year sale.</strong> " +
+    '<span>50% off SuperCompress Pro for 3 months: $5/mo for 100M tokens</span> ' +
     `<em>${when} →</em></a>` +
     '<button type="button" class="sc-sale-bar-x" aria-label="Dismiss">×</button>';
   const style = document.createElement("style");
@@ -68,7 +69,7 @@
   bar.querySelector(".sc-sale-bar-x").addEventListener("click", () => {
     bar.remove();
     try {
-      sessionStorage.setItem("sc-bf1b-bar", "x");
+      sessionStorage.setItem("sc-ny50-bar", "x");
     } catch (_) {}
   });
 })();
