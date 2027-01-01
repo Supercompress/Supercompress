@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>See your Claude Code limit before you hit it | SuperCompress</title>
+  <meta name="description" content="A free command-line tool that shows how much of your Claude Code limit is left, right in the status line. No account, no card." />
+  <meta name="robots" content="noindex" />
+  <meta property="og:title" content="See your Claude Code limit before you hit it" />
+  <meta property="og:description" content="Free. No account, no card." />
+  <meta property="og:image" content="https://www.supercompress.dev/assets/img/og-share-light.png" />
+  <link rel="icon" href="/assets/img/favicon-chevron.svg?v=3" type="image/svg+xml" />
+  <script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script>
+  <script defer src="/_vercel/insights/script.js"></script>
+  <style>
+    @font-face { font-family: Geist; font-weight: 400; src: url(/assets/fonts/Geist-Regular.woff2) format("woff2"); font-display: swap; }
+    @font-face { font-family: Geist; font-weight: 500; src: url(/assets/fonts/Geist-Medium.woff2) format("woff2"); font-display: swap; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f7f5f2; color: #000; font: 400 17px/1.55 Geist, system-ui, sans-serif; }
+    main { max-width: 640px; margin: 0 auto; padding: 24px 20px 64px; }
+    .logo { display: inline-flex; align-items: center; gap: 10px; color: #0f1729; text-decoration: none; font-weight: 500; font-size: 18px; }
+    .logo img { width: 26px; height: 26px; }
+    h1 { font-weight: 400; font-size: clamp(36px, 9vw, 54px); line-height: 1.1; letter-spacing: -.025em; margin: 44px 0 16px; }
+    .dither { display: inline-block; color: #0566ff; font-weight: 500; white-space: nowrap; }
+    .dither canvas { display: block; }
+    h2 { font-weight: 400; font-size: 24px; line-height: 1.2; letter-spacing: -.02em; margin: 0 0 8px; }
+    p { margin: 0 0 16px; }
+    .muted { color: #4b5567; font-size: 15px; }
+    .card { background: #fff; border: 1px solid #e8e4dd; border-radius: 16px; box-shadow: 0 1px 2px #18263b0b; padding: 20px; margin-top: 16px; }
+    .out { background: #0f1729; color: #dbe5f5; border-radius: 12px; padding: 16px; margin: 24px 0; overflow-x: auto; white-space: nowrap; font: 12px/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .out b { color: #6ea8ff; font-weight: 400; }
+    .cmd { display: flex; align-items: center; gap: 10px; background: #f7f5f2; border: 1px solid #e8e4dd; border-radius: 10px; padding: 8px 8px 8px 14px; margin: 8px 0; }
+    .cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    button { font: 500 16px/1 Geist, system-ui, sans-serif; cursor: pointer; border-radius: 8px; min-height: 44px; }
+    .cmd button { flex: none; padding: 0 14px; background: linear-gradient(#fff, #fafafb); border: 1px solid #dedfe3; color: #343740; font-size: 14px; }
+    .primary { width: 100%; min-height: 54px; color: #fff; border: 1px solid #2a60dd; background: linear-gradient(#4683ff, #2362ee); box-shadow: inset 0 1px 0 #ffffff4a; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #0566ff66; outline-offset: 2px; }
+    a { color: #0566ff; }
+    .phone { display: none; }
+    @media (pointer: coarse) { .phone { display: block; } }
+  </style>
+</head>
+<body>
+<main>
+  <a class="logo" href="/"><img src="/assets/img/favicon-chevron.svg?v=3" alt="" />SuperCompress</a>
+  <h1>See your Claude Code limit <span class="dither" data-dither="before">before</span> you hit it.</h1>
+  <p>A free command-line tool puts your 5-hour and weekly limits in the Claude Code status line. No account, no card.</p>
+
+  <div class="phone">
+    <button class="primary" type="button" id="send">Send this to my computer</button>
+    <p class="muted" id="send-note" role="status" style="margin-top:10px">You install it in a terminal, so open this page on your computer.</p>
+  </div>
+
+  <div class="out" role="img" aria-label="Example output: 38 percent of the 5 hour window left, resets in 1 hour 30 minutes. 59 percent of the week left."><b>$</b> supercompress limits<br />5h window&nbsp; ████░░░░░░&nbsp; 38% left · resets in 1h 30m<br />weekly&nbsp;&nbsp;&nbsp;&nbsp; ██████░░░░&nbsp; 59% left · resets in 3d 11h</div>
+
+  <section class="card">
+    <h2>1. See your limits</h2>
+    <p class="muted">Free. Needs Node.js and Claude Code. Numbers appear after Claude's next reply.</p>
+    <div class="cmd"><code>npm i -g supercompress-proxy</code><button type="button">Copy</button></div>
+    <div class="cmd"><code>supercompress limits connect claude-code</code><button type="button">Copy</button></div>
+  </section>
+
+  <section class="card">
+    <h2>2. Put less in your context</h2>
+    <p class="muted">Long logs, diffs and tool output fill your agent's context. SuperCompress cuts them down to the original lines that matter for what you asked.</p>
+    <div class="cmd"><code>supercompress setup</code><button type="button">Copy</button></div>
+    <p class="muted" style="margin:12px 0 0">This part needs a free account: 1M tokens a month, no card. <a href="/dashboard?signup=1">Create an account</a></p>
+  </section>
+</main>
+<script src="/assets/js/affiliate-track.js?v=2"></script>
+<script>
+(function () {
+  document.querySelectorAll(".cmd button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      navigator.clipboard.writeText(b.previousElementSibling.textContent).then(
+        function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1200); },
+        function () { b.textContent = "Select it"; }
+      );
+    });
+  });
+
+  // The cookie stays on the phone, so the link sent to the computer carries the creator code.
+  var ref = window.SCAffiliate && window.SCAffiliate.getRef();
+  var url = location.origin + (ref ? "/c/" + encodeURIComponent(ref) : "/start");
+  var text = "Show my Claude Code limits:\n\nnpm i -g supercompress-proxy\nsupercompress limits connect claude-code\n\n";
+  document.getElementById("send").addEventListener("click", function () {
+    if (navigator.share) {
+      navigator.share({ title: "See your Claude Code limits", text: text, url: url }).catch(function () {});
+    } else {
+      location.href = "mailto:?subject=" + encodeURIComponent("Claude Code limits") + "&body=" + encodeURIComponent(text + url);
+    }
+  });
+
+  // Brand accent: the word drawn as an ordered (Bayer 4x4) dither.
+  var B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  document.fonts.load("500 48px Geist").then(function () {
+    document.querySelectorAll("[data-dither]").forEach(function (el) {
+      var px = parseFloat(getComputedStyle(el).fontSize), cell = px / 20;
+      var word = el.textContent, off = document.createElement("canvas"), o = off.getContext("2d");
+      o.font = "500 20px Geist"; var w = Math.ceil(o.measureText(word).width) + 2, h = 26;
+      off.width = w; off.height = h; o.font = "500 20px Geist"; o.fillText(word, 1, 19);
+      var d = o.getImageData(0, 0, w, h).data, dpr = window.devicePixelRatio || 1, c = document.createElement("canvas");
+      c.width = w * cell * dpr; c.height = h * cell * dpr;
+      c.style.width = w * cell + "px"; c.style.height = h * cell + "px"; c.style.margin = -2 * cell + "px 0 " + -6 * cell + "px";
+      var x = c.getContext("2d"); x.scale(dpr, dpr); x.fillStyle = "#0566ff";
+      for (var j = 0; j < h; j++) for (var i = 0; i < w; i++) {
+        var a = d[(j * w + i) * 4 + 3] / 255, fade = 1.15 - 0.5 * (i / w);
+        if (a * fade > (B[(j % 4) * 4 + (i % 4)] + 0.5) / 16 * 0.9 && a > 0.3) x.fillRect(i * cell, j * cell, cell * 0.92, cell * 0.92);
+      }
+      el.setAttribute("role", "img"); el.setAttribute("aria-label", word); el.textContent = ""; el.append(c);
+    });
+  });
+})();
+</script>
+</body>
+</html>

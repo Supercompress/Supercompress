@@ -1411,6 +1411,10 @@
   ],
   "rewrites": [
     {
+      "source": "/c/:code",
+      "destination": "/start"
+    },
+    {
       "source": "/live",
       "has": [
         {

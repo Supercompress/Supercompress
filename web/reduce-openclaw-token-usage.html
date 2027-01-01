@@ -97,7 +97,7 @@
     {
       "@type": "HowToStep",
       "name": "Run setup",
-      "text": "Run npx supercompress-proxy setup, or supercompress setup if the CLI is already installed. Setup links your SuperCompress account in the browser, detects OpenClaw and wires it."
+      "text": "Run npm i -g supercompress-proxy && supercompress setup, or just supercompress setup if the CLI is already installed. Setup links your SuperCompress account in the browser, detects OpenClaw and wires it."
     },
     {
       "@type": "HowToStep",
@@ -224,7 +224,7 @@
 
   <div class="article-prose">
     <div class="seo-verdict">
-      <strong>In short:</strong> run <code>npx supercompress-proxy setup</code> or <code>supercompress setup</code>. Setup links your SuperCompress account in the browser, then writes OpenClaw MCP, hooks, plugin, skill and <code>AGENTS.md</code>. The plugin compresses large tool results into a session-scoped digest and prepends that digest on the next prompt build. It does not replace the tool result OpenClaw already has.
+      <strong>In short:</strong> run <code>npm i -g supercompress-proxy &amp;&amp; supercompress setup</code> or <code>supercompress setup</code>. Setup links your SuperCompress account in the browser, then writes OpenClaw MCP, hooks, plugin, skill and <code>AGENTS.md</code>. The plugin compresses large tool results into a session-scoped digest and prepends that digest on the next prompt build. It does not replace the tool result OpenClaw already has.
     </div>
 
     <h2 id="where-tokens-go">Where OpenClaw tokens go</h2>
@@ -270,7 +270,7 @@
 
     <h2 id="install">Install</h2>
     <p>Run <code>supercompress agents</code> first to see whether OpenClaw is detected on this machine (it only reads, it changes no files).</p>
-    <pre><code>npx supercompress-proxy setup</code></pre>
+    <pre><code>npm i -g supercompress-proxy &amp;&amp; supercompress setup</code></pre>
     <p>If the CLI is already installed:</p>
     <pre><code>supercompress setup</code></pre>
     <p>Setup links your SuperCompress account in the browser, detects the coding agents on the machine and wires each one, including OpenClaw. Restart OpenClaw so it loads the new MCP server, hooks and plugin.</p>

@@ -9,6 +9,8 @@ const HEARD = [
   { id: "reddit", label: "Reddit" },
   { id: "linkedin", label: "LinkedIn" },
   { id: "instagram", label: "Instagram" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "youtube", label: "YouTube" },
   { id: "word_of_mouth", label: "Word of mouth" },
 ];
 
@@ -43,6 +45,29 @@ function tokensFromUsd(usd) {
   const n = Number(usd);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.round((n / CREDIT_RATE_USD_PER_M) * 10) / 10;
+}
+
+/**
+ * Attach the creator code from the landing link to the signed-in account (first touch wins).
+ * Waits at most `waitMs` so a slow save never blocks sign-in; the cookie stays for a retry.
+ */
+export function claimCreatorRef(apiFetch, { waitMs = 1500 } = {}) {
+  return Promise.race([saveCreatorRef(apiFetch), new Promise((r) => setTimeout(r, waitMs))]);
+}
+
+async function saveCreatorRef(apiFetch) {
+  const ref = window.SCAffiliate?.getRef?.();
+  if (!ref) return;
+  try {
+    const res = await apiFetch("/api/account?op=onboarding-ref", {
+      method: "POST",
+      body: JSON.stringify({ ref }),
+    });
+    // Recorded, or this account can't be attributed: either way stop asking.
+    if (res?.ref || res?.ref_ineligible) window.SCAffiliate.clearRef();
+  } catch (err) {
+    console.warn("creator ref not saved", err); // the cookie stays, so the next visit retries
+  }
 }
 
 export function createOnboardingController({
@@ -326,6 +351,7 @@ export function createOnboardingController({
     const trial = offer.trial_eligible !== false;
     const days = offer.trial_days || 7;
     const includedM = Math.round((offer.included_tokens || 1e8) / 1e6);
+    const freeM = Math.round(Number(billing?.free_tokens_per_month || 0) / 1e6);
     const trialM = Math.round((offer.trial_tokens || 2.5e7) / 1e6);
     const thenPrice = sale
       ? `<span class="sc-onboard-price-was">${money(offer.price_usd)}</span> <strong>${money(sale.price_usd)}/mo</strong> for ${sale.months} months, then ${money(offer.price_usd)}/mo`
@@ -372,7 +398,7 @@ export function createOnboardingController({
         ${
           hard
             ? `<button type="button" class="sc-onboard-skip" data-act="to-credits">Prefer pay-as-you-go? Add prepaid credits</button>`
-            : `<button type="button" class="sc-onboard-skip sc-onboard-skip--emph" data-act="continue-free">Continue with my current plan</button>`
+            : `<button type="button" class="sc-onboard-skip sc-onboard-skip--emph" data-act="continue-free">${freeM > 0 && !billing?.pro?.active ? `Continue free · ${freeM}M tokens a month, no card` : "Continue with my current plan"}</button>`
         }
       </div>
     `;
@@ -430,7 +456,6 @@ export function createOnboardingController({
 
   function renderPlugin() {
     const cmds = state?.plugin_commands || [
-      "npx supercompress-proxy setup",
       "npm i -g supercompress-proxy && supercompress setup",
     ];
     const blocks = cmds
@@ -796,6 +821,7 @@ export function createOnboardingController({
       console.warn("onboarding status failed", err);
       state = { needs_onboarding: true, actions: {}, links: {} };
     }
+    await claimCreatorRef(apiFetch);
 
     const shouldShow = evaluateShouldOnboard(state, { forceNew, forceOnboardQa });
     if (!shouldShow) {

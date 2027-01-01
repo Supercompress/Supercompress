@@ -2,7 +2,7 @@
  * Affiliate referral tracking — client-side.
  * Included on every page via <script> tag.
  *
- * 1. Reads ?ref=slug from the URL on page load
+ * 1. Reads ?ref=slug or a /c/slug creator path on page load
  * 2. Sets a 30-day cookie sc_ref=slug so it persists across navigation
  * 3. Fire-and-forget ping to /api/affiliates (action:track) to log the visit
  * 4. Exposes window.SCAffiliate = { getRef(), clearRef() } for other scripts
@@ -47,12 +47,18 @@
     return params.get(name);
   }
 
+  /** Keep in step with normalizeRef in api/_lib/onboarding.js. */
+  function isValidRef(ref) {
+    return /^[a-z0-9][a-z0-9_-]{1,59}$/.test(ref || "");
+  }
+
   /* ── Main tracking logic ── */
 
   function trackRef(refSlug) {
     if (!refSlug) return;
 
-    // Set the cookie
+    // First touch wins: a later link never replaces an unclaimed one.
+    if (isValidRef(getCookie(COOKIE_NAME))) return;
     setCookie(COOKIE_NAME, refSlug, COOKIE_DAYS);
 
     // Fire-and-forget: log this visit to the server
@@ -92,12 +98,13 @@
 
   /* ── Bootstrap ── */
 
-  // Check URL for ref= param on every page load
-  var refFromUrl = getParam("ref");
+  // Creator links are /c/<code> (short enough to say out loud); ?ref= works on any page.
+  var fromPath = window.location.pathname.match(/^\/c\/([a-zA-Z0-9_-]+)\/?$/);
+  var refFromUrl = getParam("ref") || (fromPath && fromPath[1]);
   if (refFromUrl) {
     // Sanitize: only allow alphanumeric, underscore, hyphen
     var clean = refFromUrl.replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
-    if (clean && clean.length >= 2 && clean.length <= 60) {
+    if (isValidRef(clean)) {
       trackRef(clean);
     }
   }

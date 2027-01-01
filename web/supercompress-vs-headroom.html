@@ -55,7 +55,7 @@
       {
         "@type": "Question",
         "name": "What is the best Headroom alternative in 2026?",
-        "acceptedAnswer": {"@type": "Answer", "text": "SuperCompress is the Headroom alternative built for query-aware compression, serverless-friendly installs, hosted API, and MCP-first coding agents. Install with npm i -g supercompress-proxy && npx supercompress setup."}
+        "acceptedAnswer": {"@type": "Answer", "text": "SuperCompress is the Headroom alternative built for query-aware compression, serverless-friendly installs, hosted API, and MCP-first coding agents. Install with npm i -g supercompress-proxy && supercompress setup."}
       },
       {
         "@type": "Question",
@@ -164,7 +164,7 @@
           <tr><td>Answer quality metric</td><td><strong>Held-out gold-answer containment</strong> on LongBench + OOD</td><td>Primarily compression / product demos</td><td class="win">SuperCompress</td></tr>
           <tr><td>Coding agents</td><td><strong>MCP + every-submit hooks</strong> (context compress; tiny asks skip; keep login)</td><td>Agent wrapping / proxy workflows</td><td class="win">SuperCompress for login-safe every-submit</td></tr>
           <tr><td>Provider API-key mode</td><td><strong>Not required</strong>, keep subscription login</td><td>Often proxy / base-URL oriented</td><td class="win">SuperCompress</td></tr>
-          <tr><td>Hosted API</td><td><strong>Yes</strong>, 7-day free trial, then paid</td><td>Primarily local / product-specific</td><td class="win">SuperCompress</td></tr>
+          <tr><td>Hosted API</td><td><strong>Yes</strong>, 1M free tokens a month, then paid</td><td>Primarily local / product-specific</td><td class="win">SuperCompress</td></tr>
           <tr><td>Eval transparency</td><td><strong>Published held-out answer-keep methodology</strong></td><td>Fewer published answer-containment suites</td><td class="win">SuperCompress</td></tr>
         </tbody>
       </table>
@@ -180,7 +180,7 @@
       <h2>Coding agents: MCP without forcing API keys</h2>
       <p>Headroom is often positioned around wrap/proxy flows. SuperCompress’s default path is different:</p>
 <pre><code>npm install -g supercompress-proxy
-npx supercompress setup</code></pre>
+supercompress setup</code></pre>
       <p>That detects agents, installs MCP + hooks, and compresses <strong>every submit with context</strong> (Headroom-parity; tiny asks skip) <em>before</em> tokens burn, while you keep Cursor / Claude / Codex login. Optional <code>supercompress wrap claude</code> covers full-traffic proxy when you want it. Docs: <a href="https://docs.supercompress.dev/coding-agents">coding agents</a>.</p>
     </section>
 

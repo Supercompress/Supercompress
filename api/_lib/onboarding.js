@@ -10,6 +10,7 @@ const HEARD_SOURCES = [
   "reddit",
   "linkedin",
   "instagram",
+  "tiktok",
   "word_of_mouth",
   "github",
   "hacker_news",
@@ -113,6 +114,7 @@ function statusPayload(claims = {}, owner = null) {
     needs_onboarding: needsOnboarding(claims, owner),
     needs_power_celebrate: needsPowerCelebrate(claims),
     heard: claims.sc_heard || null,
+    ref: claims.sc_ref || null,
     actions,
     completed_actions: completed,
     bonus_tokens: bonus,
@@ -125,7 +127,6 @@ function statusPayload(claims = {}, owner = null) {
       plugin_docs: `${SITE_URL}/docs/coding-agents`,
     },
     plugin_commands: [
-      "npx supercompress-proxy setup",
       "npm i -g supercompress-proxy && supercompress setup",
     ],
     power_share_url: powerShareIntentUrl({
@@ -199,6 +200,36 @@ async function saveHeard(uid, source) {
     return statusPayload({ sc_heard: rec?.heard || heard });
   }
   return statusPayload(claims);
+}
+
+/** Creator/affiliate code from a landing link: 2-60 chars, the same rule as affiliate-track.js. */
+function normalizeRef(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9_-]{1,59}$/.test(s) ? s : null;
+}
+
+/**
+ * Stamp the creator code on the account. Auth claims are the only durable store while
+ * Firestore is off. First touch wins; accounts older than the onboarding window are
+ * ineligible so an existing customer clicking a creator link is not credited to them.
+ */
+async function saveRef(uid, raw, owner) {
+  const ref = normalizeRef(raw);
+  if (!ref) {
+    const err = new Error("Invalid creator code");
+    err.status = 400;
+    throw err;
+  }
+  const live = owner?.customClaims || {};
+  if (!live.sc_ref && !isYoungAccount(owner)) {
+    return { ...statusPayload(live, owner), ref_ineligible: true };
+  }
+  if (live.sc_ref) return statusPayload(live, owner);
+  const claims = await mergeOnboardingClaims(uid, (c) => {
+    if (!c.sc_ref) c.sc_ref = ref;
+    return c;
+  });
+  return statusPayload(claims, owner);
 }
 
 async function claimAction(uid, actionRaw) {
@@ -303,6 +334,8 @@ module.exports = {
   needsPowerCelebrate,
   statusPayload,
   saveHeard,
+  saveRef,
+  normalizeRef,
   claimAction,
   skipOnboarding,
   markOnboardingDone,
