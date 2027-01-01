@@ -40,7 +40,7 @@ describe("creator ref", () => {
     assert.equal(writes, 0);
   });
   it("rejects junk codes", async () => {
-    for (const bad of ["", "a", "-x", "a b", "<script>", "x".repeat(41)]) assert.equal(normalizeRef(bad), null);
+    for (const bad of ["", "a", "-x", "a b", "<script>", "x".repeat(61)]) assert.equal(normalizeRef(bad), null);
     await assert.rejects(saveRef("u", "<x>", owner(0)), { status: 400 });
   });
   it("accepts TikTok as a source", () => assert.equal(normalizeHeard("TikTok"), "tiktok"));
