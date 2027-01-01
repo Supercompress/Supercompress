@@ -18,6 +18,7 @@ SKIP = {
     "blog.html",
     "changelog.html",
     "ambassadors.html",
+    "disclose-affiliate-links.html",
     "founder.html",
     "404.html",
     "research.html",

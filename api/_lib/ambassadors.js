@@ -15,7 +15,7 @@
  * Earnings are always derived from Stripe (paid Pro invoices minus refunds), never stored, so a
  * replayed or dropped webhook cannot change them. Only the amount already paid out is recorded.
  *
- * Prepaid credits earn nothing: they can be spent on provider tokens at the gateway, where we keep
+ * Prepaid credits earn nothing: once the hosted gateway opens they buy provider tokens, where we keep
  * a ~10% fee, so a 30% cut would cost more than the sale brings in.
  */
 

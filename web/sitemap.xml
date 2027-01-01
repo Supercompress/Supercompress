@@ -97,6 +97,12 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://www.supercompress.dev/disclose-affiliate-links</loc>
+    <lastmod>2027-01-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
     <loc>https://www.supercompress.dev/agent-memory-compression</loc>
     <lastmod>2026-10-19</lastmod>
     <changefreq>weekly</changefreq>

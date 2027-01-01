@@ -1835,6 +1835,10 @@
       "destination": "/ambassadors.html"
     },
     {
+      "source": "/disclose-affiliate-links",
+      "destination": "/disclose-affiliate-links.html"
+    },
+    {
       "source": "/founder",
       "destination": "/founder.html"
     },
