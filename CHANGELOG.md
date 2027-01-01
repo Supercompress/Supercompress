@@ -15,6 +15,8 @@ Public page: https://www.supercompress.dev/changelog
 
 ### Added
 - **Ambassador program** at `/ambassadors`: a monthly compression allowance and 30% of each customer's first 12 monthly Pro payments when they sign up through a `/c/<code>` link. New accounts from an active ambassador's link get 5M free tokens a month for 30 days. Ambassadors see each payment and get an email on a customer's first one. Replaces the 40% affiliate program; `/affiliates` and `/affiliate-creator-kit` redirect there. A guide at `/disclose-affiliate-links` covers how to say you get paid.
+- **Ambassador dashboard** at `/ambassadors/dashboard`: visitors, signups, customers and earnings, payout history with CSV export, links tagged by channel, QR codes, posts to copy and images. `?example` shows it with made-up numbers.
+- Guide: what AI coding tools pay affiliates (`/ai-coding-affiliate-programs`).
 
 ### Fixed (API + hosted MCP)
 - **No more silent over-compression on queryless requests.** With no `query`, or a filler ask such as "Summarize this context.", `/api/v1/compress` used query-anchored extraction with nothing to anchor on and could return about 20 tokens of an 11,000-token page. Those requests now use dump mode, which keeps about half the input, and the response says so in `notice` and `query_mode: "dump"`.

@@ -53,6 +53,7 @@ The response includes `compressed_text`, `original_tokens` and `kept_tokens`. Ho
 ## Ambassador program
 
 - [SuperCompress Ambassador Program](https://www.supercompress.dev/ambassadors): 30% of each referred customer's first 12 monthly Pro payments, plus free monthly credits. Application required, no follower minimum. New accounts from an ambassador link get 5M free tokens a month for 30 days instead of 1M. 30-day referral window, monthly PayPal payouts after a 30-day hold. Prepaid credit top-ups do not earn commission.
+- [AI coding tool affiliate programs, compared (January 2027)](https://www.supercompress.dev/ai-coding-affiliate-programs): what Lovable, Bolt, Emergent, CodeRabbit, Replit, Cursor, Claude Code, Warp and SuperCompress pay, with a source for each.
 - [How to disclose affiliate links](https://www.supercompress.dev/disclose-affiliate-links): plain wording and placement for videos, posts, newsletters, blogs and READMEs, based on 16 CFR Part 255.
 
 ## Integrations

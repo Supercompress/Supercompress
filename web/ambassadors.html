@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>SuperCompress Ambassador Program: 30% recurring commission for 12 months</title>
+  <title>SuperCompress Ambassador Program: 30% for 12 months</title>
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="preload" href="/assets/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="description" content="The affiliate program for people who make things about AI coding agents. Earn 30% of each customer's first 12 months of Pro, plus free credits every month." />
   <link rel="canonical" href="https://www.supercompress.dev/ambassadors" />
   <meta property="og:title" content="Become a SuperCompress ambassador" />
@@ -14,6 +16,10 @@
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="Share SuperCompress. Keep 30% for a year." />
+  <meta property="og:site_name" content="SuperCompress" />
+  <meta name="twitter:title" content="Become a SuperCompress ambassador" />
+  <meta name="twitter:description" content="Free credits every month, and 30% of the first 12 months of Pro from people who sign up through your link." />
+  <meta name="twitter:image" content="https://www.supercompress.dev/assets/img/og-ambassadors.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="theme-color" content="#f7f5f2" />
   <link rel="icon" href="/assets/img/favicon-chevron.svg?v=3" type="image/svg+xml" />
@@ -32,7 +38,21 @@
     "name": "SuperCompress",
     "url": "https://www.supercompress.dev/"
    },
-   "primaryImageOfPage": "https://www.supercompress.dev/assets/img/og-ambassadors.png"
+   "primaryImageOfPage": "https://www.supercompress.dev/assets/img/og-ambassadors.png",
+   "dateModified": "2027-01-01",
+   "about": {
+    "@type": "SoftwareApplication",
+    "name": "SuperCompress",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "macOS, Windows, Linux",
+    "url": "https://www.supercompress.dev/",
+    "offers": {
+     "@type": "Offer",
+     "price": "10.00",
+     "priceCurrency": "USD",
+     "description": "SuperCompress Pro, per month"
+    }
+   }
   },
   {
    "@type": "BreadcrumbList",
@@ -104,6 +124,22 @@
     },
     {
      "@type": "Question",
+     "name": "Is this an affiliate program?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. You share a link and earn a commission when people who use it pay for Pro. Ambassadors also get free credits every month to use SuperCompress themselves."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can I see who signed up?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "You see how many people visited, signed up and paid, and how much each payment earned you. We don't show names or emails, to keep those people private."
+     }
+    },
+    {
+     "@type": "Question",
      "name": "What does SuperCompress do?",
      "acceptedAnswer": {
       "@type": "Answer",
@@ -153,6 +189,9 @@
     .calc label b { font-weight: 500; color: #0566ff; }
     .perks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px; border-top: 1px solid #e0dbd2; padding-top: 32px; }
     .perks p { margin-top: 8px; }
+    .look { display: grid; grid-template-columns: .8fr 1.2fr; gap: 48px; align-items: center; }
+    .look p { margin-top: 14px; } .look .btn { margin-top: 22px; }
+    .look figure { margin: 0; } .look img { display: block; width: 100%; height: auto; border: 1px solid #e8e4dd; border-radius: 12px; } .look figcaption { margin-top: 8px; }
     .join { display: grid; grid-template-columns: .8fr 1.2fr; gap: 56px; align-items: start; }
     .join > div > p { margin-top: 14px; }
     .join ol { margin: 24px 0 0; padding-left: 22px; }
@@ -178,7 +217,7 @@
     footer { border-top: 1px solid #e0dbd2; padding: 24px 0 40px; display: flex; gap: 20px; flex-wrap: wrap; font-size: 15px; }
     footer a { color: #4b5567; }
     @media (max-width: 820px) {
-      .hero, .join { grid-template-columns: 1fr; gap: 36px; }
+      .hero, .join, .look { grid-template-columns: minmax(0, 1fr); gap: 36px; }
       .hero { padding: 28px 0 40px; }
       .perks { grid-template-columns: 1fr; gap: 26px; }
       .card { padding: 20px; }
@@ -217,6 +256,28 @@
         <div><h3>30% of Pro payments</h3><p class="muted">$3 a month for each customer paying full price, for their first 12 months. Discounted months pay 30% of the discounted price.</p></div>
         <div><h3>A bigger start for your people</h3><p class="muted">New accounts from your link, supercompress.dev/c/yourname, get 5M free tokens a month for their first 30 days. Everyone else gets 1M.</p></div>
       </div>
+    </section>
+
+    <section id="dashboard" style="padding-top:0">
+      <div class="look">
+        <div>
+          <h2>See what your link is doing</h2>
+          <p>Your dashboard shows new visitors, signups, customers and what you've earned. Tag a link for YouTube, your newsletter or anywhere else, and you can see which one brings people in.</p>
+          <p>It also has posts you can copy, images with your link on them, and a QR code for slides.</p>
+          <a class="btn alt" href="/ambassadors/dashboard?example">Look around an example</a>
+        </div>
+        <figure><img src="/assets/img/ambassador-dashboard.webp" width="1600" height="1003" loading="lazy" alt="Ambassador dashboard showing money ready to pay out, earnings by month, visitors and signups" /><figcaption class="muted">Example numbers, not a real person's.</figcaption></figure>
+      </div>
+    </section>
+
+    <section id="who" style="padding-top:0">
+      <h2>Who it's for</h2>
+      <div class="perks" style="margin-top:26px">
+        <div><h3>Video makers</h3><p class="muted">Tutorials, reviews and streams about Claude Code, Cursor, Codex and other coding agents.</p></div>
+        <div><h3>Writers</h3><p class="muted">Blogs, newsletters and docs that developers read when they set up their tools.</p></div>
+        <div><h3>Teachers and hosts</h3><p class="muted">Courses, meetups, communities and talks about building with AI.</p></div>
+      </div>
+      <p class="muted" style="margin-top:26px">Comparing programs? <a href="/ai-coding-affiliate-programs">See what other AI coding tools pay</a>.</p>
     </section>
 
     <section id="join">
@@ -289,6 +350,10 @@
         <dd>Compressed tokens on your own SuperCompress account, so you can use what you talk about. We agree the amount with you when we approve you, and it renews each month.</dd>
         <dt>I joined the old affiliate program. What happens now?</dt>
         <dd>This program replaces it. Email <a href="mailto:support@supercompress.dev">support@supercompress.dev</a> from the address you signed up with, tell us who you sent and roughly when, and we'll sort out what you're owed.</dd>
+        <dt>Is this an affiliate program?</dt>
+        <dd>Yes. You share a link and earn a commission when people who use it pay for Pro. Ambassadors also get free credits every month to use SuperCompress themselves.</dd>
+        <dt>Can I see who signed up?</dt>
+        <dd>You see how many people visited, signed up and paid, and how much each payment earned you. We don't show names or emails, to keep those people private.</dd>
         <dt>What does SuperCompress do?</dt>
         <dd>It shortens the long logs, diffs and tool output that fill up coding agents such as Claude Code, Cursor and Codex. It keeps the original lines that answer your question and drops the rest.</dd>
       </dl>
@@ -315,7 +380,7 @@
     </section>
   </main>
 
-  <footer><a href="/">Home</a><a href="/terms">Terms of Service</a><a href="/privacy">Privacy</a><a href="https://docs.supercompress.dev">Docs</a></footer>
+  <footer><a href="/">Home</a><a href="/blog">Blog</a><a href="/ai-coding-affiliate-programs">AI coding affiliate programs</a><a href="/disclose-affiliate-links">Disclosing affiliate links</a><a href="/terms">Terms of Service</a><a href="/privacy">Privacy</a><a href="https://docs.supercompress.dev">Docs</a></footer>
 </div>
 
 <script>
