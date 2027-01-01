@@ -63,8 +63,11 @@ This repository also holds an OpenAI-compatible gateway: it compresses each requ
 | [`integrations`](./integrations) | Framework examples and agent marketplace plugins |
 | [`docs`](./docs) | Contributor and operator docs |
 
+Developing from source needs Node.js 22.13+ and Python 3.10+. Full steps are in [CONTRIBUTING.md](./CONTRIBUTING.md#development-setup).
+
 ```bash
 npm ci
+npm run sync:assets   # generates gitignored api/_lib copies; tests fail without it
 npm test
 pip install -e ".[test]" && pytest -q
 ```
