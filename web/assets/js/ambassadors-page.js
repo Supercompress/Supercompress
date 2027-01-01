@@ -6,6 +6,39 @@ const usd = (cents) => `$${(Number(cents || 0) / 100).toFixed(2)}`;
 
 let currentUser = null;
 
+/** Starter copy. Each one says the sharer is paid, next to the link. */
+const KIT = [
+  (link) => `My coding agent kept filling up on test logs and diffs. SuperCompress cuts them down to the lines that answer my question, and keeps those lines word for word.\n\n${link}\n(I earn a commission if you sign up through this.)`,
+  (link) => `Free thing worth installing if you use Claude Code: SuperCompress shows your 5-hour and weekly limits in the status line. No account needed for that part.\n\n${link}\n(I'm a SuperCompress ambassador and earn a commission on paid plans.)`,
+  (link) => `To say in a video, before you show it: "I'm a SuperCompress ambassador, so I earn a commission if you sign up with my link, ${link}."`,
+];
+
+async function copyText(button, text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "Copied";
+  } catch {
+    button.textContent = "Select and copy";
+  }
+  setTimeout(() => { button.textContent = label; }, 1500);
+}
+
+function renderKit(link) {
+  $("kit").replaceChildren(...KIT.map((write) => {
+    const box = document.createElement("div");
+    const text = document.createElement("p");
+    const button = document.createElement("button");
+    box.className = "kit";
+    button.className = "btn alt small";
+    button.type = "button";
+    text.textContent = write(link);
+    button.textContent = "Copy";
+    button.addEventListener("click", () => copyText(button, text.textContent, "Copy"));
+    box.append(text, button);
+    return box;
+  }));
+}
+
 function view(name) {
   for (const id of VIEWS) $(id).hidden = id !== name;
   // Once someone has applied, the sales pitch is noise: lead with their own account.
@@ -46,6 +79,7 @@ function render({ ambassador, stats }) {
   $("acc-title").textContent = ambassador.status === "paused" ? "Your ambassador account is paused" : "Your link";
   $("acc-link").textContent = short;
   $("copy").dataset.link = ambassador.link;
+  renderKit(short);
   $("p-email").value = ambassador.payout_email;
   $("stats").hidden = !stats;
   $("stats-error").textContent = stats ? "" : "We couldn't load your earnings. Refresh in a minute.";
@@ -101,15 +135,7 @@ $("payout").addEventListener("submit", (event) => {
   });
 });
 
-$("copy").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText($("copy").dataset.link);
-    $("copy").textContent = "Copied";
-  } catch {
-    $("copy").textContent = "Select and copy";
-  }
-  setTimeout(() => { $("copy").textContent = "Copy link"; }, 1500);
-});
+$("copy").addEventListener("click", () => copyText($("copy"), $("copy").dataset.link, "Copy link"));
 
 async function start() {
   const [{ initializeApp }, fb, res] = await Promise.all([

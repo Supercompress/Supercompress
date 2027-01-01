@@ -75,7 +75,7 @@ You earn ${amb.COMMISSION_PCT}% of every Pro payment from people who sign up thr
 
 ${credits}Your earnings and payout details are here: https://www.supercompress.dev/ambassadors
 
-One rule: say you're an ambassador or that the link is an affiliate link whenever you share it.
+One rule: whenever you share it, say that you earn a commission. Put it next to the link, and say it out loud in a video.
 
 Questions? Just reply.
 

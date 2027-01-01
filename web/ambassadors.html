@@ -3,17 +3,110 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Ambassador Program | SuperCompress</title>
-  <meta name="description" content="Get free compression credits every month and 30% of every Pro payment from people who sign up through your link." />
+  <title>SuperCompress Ambassador Program: 30% recurring commission</title>
+  <meta name="description" content="The affiliate program for people who make things about AI coding agents. Earn 30% of every Pro payment for as long as the customer pays, plus free credits every month." />
   <link rel="canonical" href="https://www.supercompress.dev/ambassadors" />
   <meta property="og:title" content="Become a SuperCompress ambassador" />
   <meta property="og:description" content="Free credits every month, and 30% of every Pro payment from people who sign up through your link." />
   <meta property="og:url" content="https://www.supercompress.dev/ambassadors" />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="https://www.supercompress.dev/assets/img/og-share-light.png" />
+  <meta property="og:image" content="https://www.supercompress.dev/assets/img/og-ambassadors.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share SuperCompress. Keep 30% of every Pro payment." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="theme-color" content="#f7f5f2" />
   <link rel="icon" href="/assets/img/favicon-chevron.svg?v=3" type="image/svg+xml" />
+  <script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebPage",
+   "@id": "https://www.supercompress.dev/ambassadors",
+   "url": "https://www.supercompress.dev/ambassadors",
+   "name": "SuperCompress Ambassador Program",
+   "description": "30% of every Pro payment for as long as the customer pays, plus free credits every month.",
+   "isPartOf": {
+    "@type": "WebSite",
+    "name": "SuperCompress",
+    "url": "https://www.supercompress.dev/"
+   },
+   "primaryImageOfPage": "https://www.supercompress.dev/assets/img/og-ambassadors.png"
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "SuperCompress",
+     "item": "https://www.supercompress.dev/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "Ambassador Program",
+     "item": "https://www.supercompress.dev/ambassadors"
+    }
+   ]
+  },
+  {
+   "@type": "FAQPage",
+   "mainEntity": [
+    {
+     "@type": "Question",
+     "name": "How much do SuperCompress ambassadors earn?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "30% of every Pro payment from customers who sign up through your link, for as long as they keep paying. Pro is $10 a month, so each customer paying full price earns you $3 a month."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Do I need a minimum number of followers?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. We look at what you make and whether developers use it. A small newsletter or a good tutorial channel is fine."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "How long does the referral link last?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "30 days in the same browser. The first ambassador link someone opens is the one that counts."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "When do ambassadors get paid?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Once a month by PayPal. Each payment is held for 30 days first, in case the customer asks for a refund."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "What are the free monthly credits?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Compressed tokens on your own SuperCompress account, so you can use what you talk about. We agree the amount with you when we approve you, and it renews each month."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "What does SuperCompress do?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "It shortens the long logs, diffs and tool output that fill up coding agents such as Claude Code, Cursor and Codex. It keeps the original lines that answer your question and drops the rest."
+     }
+    }
+   ]
+  }
+ ]
+}
+  </script>
   <script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script>
   <script defer src="/_vercel/insights/script.js"></script>
   <style>
@@ -74,6 +167,8 @@
     .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 24px 0; }
     .stats dt { color: #4b5567; font-size: 14px; }
     .stats dd { margin: 2px 0 0; font-size: 30px; line-height: 1.2; letter-spacing: -.045em; color: #0f1729; font-variant-numeric: tabular-nums; }
+    .kit { border: 1px solid #e8e4dd; border-radius: 8px; padding: 14px; }
+    .kit p { white-space: pre-line; font-size: 15px; margin-bottom: 12px; overflow-wrap: anywhere; }
     .terms { max-width: 760px; }
     .terms dl { margin: 24px 0 0; }
     .terms dt { font-weight: 500; margin-top: 20px; }
@@ -189,7 +284,9 @@
                 <div class="row"><input id="p-email" type="email" required maxlength="100" style="flex:1;width:auto;min-width:200px" /><button class="btn alt small" type="submit">Save</button></div>
               </div>
             </form>
-            <p class="muted" style="margin-top:20px">When you share your link, say that it's an affiliate link or that you're an ambassador.</p>
+            <h3 style="margin-top:28px">Words you can use</h3>
+            <p class="muted" style="margin:6px 0 14px">Change them to sound like you. Keep the line that says you get paid.</p>
+            <div id="kit" class="stack"></div>
           </div>
 
           <p class="error" id="error" role="alert"></p>
@@ -197,19 +294,39 @@
       </div>
     </section>
 
+    <section class="terms" id="questions">
+      <h2>Questions</h2>
+      <dl>
+        <dt>How much do SuperCompress ambassadors earn?</dt>
+        <dd>30% of every Pro payment from customers who sign up through your link, for as long as they keep paying. Pro is $10 a month, so each customer paying full price earns you $3 a month.</dd>
+        <dt>Do I need a minimum number of followers?</dt>
+        <dd>No. We look at what you make and whether developers use it. A small newsletter or a good tutorial channel is fine.</dd>
+        <dt>How long does the referral link last?</dt>
+        <dd>30 days in the same browser. The first ambassador link someone opens is the one that counts.</dd>
+        <dt>When do ambassadors get paid?</dt>
+        <dd>Once a month by PayPal. Each payment is held for 30 days first, in case the customer asks for a refund.</dd>
+        <dt>What are the free monthly credits?</dt>
+        <dd>Compressed tokens on your own SuperCompress account, so you can use what you talk about. We agree the amount with you when we approve you, and it renews each month.</dd>
+        <dt>What does SuperCompress do?</dt>
+        <dd>It shortens the long logs, diffs and tool output that fill up coding agents such as Claude Code, Cursor and Codex. It keeps the original lines that answer your question and drops the rest.</dd>
+      </dl>
+    </section>
+
     <section class="terms" id="terms">
       <h2>Program terms</h2>
       <dl>
         <dt>What you earn on</dt>
-        <dd>30% of SuperCompress Pro payments, after discounts, refunds and tax, from new customers whose account is linked to your code. Prepaid credit top-ups don't earn commission, because most of that money can go straight to model providers.</dd>
+        <dd>30% of SuperCompress Pro payments, after discounts, refunds and tax, from new customers whose account is linked to your code. Prepaid credit top-ups don't earn commission.</dd>
         <dt>Who counts</dt>
         <dd>Someone who opens your link and creates a new account within 30 days in the same browser. If they opened another ambassador's link first, that one counts. Your own accounts don't count.</dd>
         <dt>When you're paid</dt>
         <dd>Each payment is held for 30 days in case of a refund, then paid to your PayPal once a month. A payment that is refunded or disputed earns nothing. If that happens after we've paid you, it comes off your next payout.</dd>
         <dt>Free credits</dt>
-        <dd>Your monthly credits are compressed tokens on your own account. They reset each month, don't roll over and can't be sold or swapped for cash. They don't include gateway model calls.</dd>
+        <dd>Your monthly credits are compressed tokens on your own account. They reset each month, don't roll over and can't be sold or swapped for cash.</dd>
         <dt>Sharing honestly</dt>
-        <dd>Tell people it's an affiliate link every time you share it. Don't spam, buy ads on the SuperCompress name, pretend to be us or make claims our site doesn't make.</dd>
+        <dd>Every time you share your link, say in plain words that you get paid, for example: "I earn a commission if you sign up through this." Put it next to the link, and say it in the video itself, not only in the description. "Affiliate link" on its own isn't clear enough. Don't spam, buy ads on the SuperCompress name, pretend to be us or make claims our site doesn't make.</dd>
+        <dt>Under 18</dt>
+        <dd>You need a parent or guardian's permission to join, and payouts go to an account they agree to.</dd>
         <dt>Ending it</dt>
         <dd>You can leave at any time, and we can end or change the program. You still get the commission you earned before that, unless it came from fraud or breaking these terms. You're responsible for your own taxes.</dd>
       </dl>
