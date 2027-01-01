@@ -904,6 +904,7 @@ function loadShipDigest(withinDays = 10, campaignId = "") {
       subject: entry.subject || "",
       headline: entry.headline || "",
       intro: entry.intro || "",
+      source: "campaign",
     };
   }
 
@@ -966,6 +967,20 @@ function shipCopy({ firstName, email, campaignId, unsubUrl }) {
   const hi = firstName ? `Hi ${firstName}` : "Hi";
   const unsub = unsubUrl || `${SITE}/unsubscribe`;
   const digest = loadShipDigest(10, campaignId);
+  // A dated campaign must have its own authored entry. The fallbacks re-sent an old
+  // issue (the W34 "keep saving you tokens" email) to everyone every week.
+  if (/-ship$/i.test(String(campaignId || "")) && digest.source !== "campaign") {
+    return {
+      subject: null,
+      text: null,
+      html: null,
+      to: email,
+      tip_id: null,
+      kind: "ship",
+      unsubUrl: unsub,
+      error: `missing_unique_ship:${campaignId}`,
+    };
+  }
   const intro =
     digest.intro ||
     "Quick update on what I changed in SuperCompress this week:";
