@@ -9,6 +9,8 @@ const HEARD = [
   { id: "reddit", label: "Reddit" },
   { id: "linkedin", label: "LinkedIn" },
   { id: "instagram", label: "Instagram" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "youtube", label: "YouTube" },
   { id: "word_of_mouth", label: "Word of mouth" },
 ];
 
@@ -43,6 +45,22 @@ function tokensFromUsd(usd) {
   const n = Number(usd);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.round((n / CREDIT_RATE_USD_PER_M) * 10) / 10;
+}
+
+/** Attach the creator code from the landing link to the signed-in account (first touch wins). */
+async function claimCreatorRef(apiFetch, state) {
+  const ref = window.SCAffiliate?.getRef?.();
+  if (!ref) return;
+  try {
+    const res = state?.ref ? state : await apiFetch("/api/account?op=onboarding-ref", {
+      method: "POST",
+      body: JSON.stringify({ ref }),
+    });
+    // Recorded, or this account can't be attributed: either way stop asking.
+    if (res?.ref || res?.ref_ineligible) window.SCAffiliate.clearRef();
+  } catch (err) {
+    console.warn("creator ref not saved", err); // the cookie stays, so the next visit retries
+  }
 }
 
 export function createOnboardingController({
@@ -430,7 +448,6 @@ export function createOnboardingController({
 
   function renderPlugin() {
     const cmds = state?.plugin_commands || [
-      "npx supercompress-proxy setup",
       "npm i -g supercompress-proxy && supercompress setup",
     ];
     const blocks = cmds
@@ -760,6 +777,7 @@ export function createOnboardingController({
       if (!(forceNew || forceOnboardQa)) return false;
       state = { needs_onboarding: true, actions: {}, links: {} };
     }
+    void claimCreatorRef(apiFetch, state);
 
     if (state?.needs_power_celebrate || forcePower) {
       if (phase === "gate") return "celebrate";
@@ -796,6 +814,7 @@ export function createOnboardingController({
       console.warn("onboarding status failed", err);
       state = { needs_onboarding: true, actions: {}, links: {} };
     }
+    await claimCreatorRef(apiFetch, state);
 
     const shouldShow = evaluateShouldOnboard(state, { forceNew, forceOnboardQa });
     if (!shouldShow) {

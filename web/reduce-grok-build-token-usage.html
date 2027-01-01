@@ -97,7 +97,7 @@
     {
       "@type": "HowToStep",
       "name": "Run setup",
-      "text": "Run npx supercompress-proxy setup, or supercompress setup if the CLI is already installed. Setup opens a browser sign-in link, detects Grok Build and wires it."
+      "text": "Run npm i -g supercompress-proxy && supercompress setup, or just supercompress setup if the CLI is already installed. Setup opens a browser sign-in link, detects Grok Build and wires it."
     },
     {
       "@type": "HowToStep",
@@ -214,7 +214,7 @@
 
   <div class="article-prose">
     <div class="seo-verdict">
-      <strong>In short:</strong> run <code>npx supercompress-proxy setup</code> or <code>supercompress setup</code>. Setup opens a browser sign-in link (no API key step), then writes Grok Build MCP registration, hooks, instructions and a skill. When a tool result is large, a PostToolUse hook replaces the model's copy of that result with a compressed digest via <code>updatedToolOutput</code>. The real result stays on the record, and small output passes through unchanged.
+      <strong>In short:</strong> run <code>npm i -g supercompress-proxy &amp;&amp; supercompress setup</code> or <code>supercompress setup</code>. Setup opens a browser sign-in link (no API key step), then writes Grok Build MCP registration, hooks, instructions and a skill. When a tool result is large, a PostToolUse hook replaces the model's copy of that result with a compressed digest via <code>updatedToolOutput</code>. The real result stays on the record, and small output passes through unchanged.
     </div>
 
     <h2 id="where-tokens-go">Where Grok Build tokens go</h2>
@@ -259,7 +259,7 @@
     <p>Grok Build truncates MCP tool results at 20KB unless the cap is raised, and compressed digests can be larger than that. Setup sets <code>[mcp] max_output_bytes = 2000000</code> in <code>config.toml</code> so digests come through whole. <code>supercompress uninstall</code> removes the cap again.</p>
 
     <h2 id="install">Install</h2>
-    <pre><code>npx supercompress-proxy setup</code></pre>
+    <pre><code>npm i -g supercompress-proxy &amp;&amp; supercompress setup</code></pre>
     <p>If the CLI is already installed:</p>
     <pre><code>supercompress setup</code></pre>
     <p>Or install it first with <code>npm i -g supercompress-proxy</code>, then run <code>supercompress setup</code>. Setup opens a browser sign-in link. There is no API key step. It detects the coding agents on the machine and wires each one, including Grok Build. Restart Grok Build so it loads the new MCP server and hooks.</p>

@@ -878,6 +878,7 @@ module.exports = async (req, res) => {
   if (
     op === "onboarding" ||
     op === "onboarding-heard" ||
+    op === "onboarding-ref" ||
     op === "onboarding-claim" ||
     op === "onboarding-skip" ||
     op === "onboarding-done" ||
@@ -899,6 +900,11 @@ module.exports = async (req, res) => {
       if (op === "onboarding-heard" && req.method === "POST") {
         const body = readBody(req) || {};
         const next = await onboard.saveHeard(user.uid, body.source || body.heard);
+        return json(res, 200, { ok: true, ...next });
+      }
+      if (op === "onboarding-ref" && req.method === "POST") {
+        const body = readBody(req) || {};
+        const next = await onboard.saveRef(user.uid, body.ref, owner);
         return json(res, 200, { ok: true, ...next });
       }
       if (op === "onboarding-claim" && req.method === "POST") {
@@ -946,6 +952,7 @@ module.exports = async (req, res) => {
       "password-reset",
       "onboarding",
       "onboarding-heard",
+      "onboarding-ref",
       "onboarding-claim",
       "onboarding-skip",
       "onboarding-done",
