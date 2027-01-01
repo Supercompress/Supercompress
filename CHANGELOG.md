@@ -13,6 +13,9 @@ Public page: https://www.supercompress.dev/changelog
 
 ## [Unreleased]
 
+### Added
+- **Ambassador program** at `/ambassadors`: a monthly compression allowance and 30% of Pro payments from customers who sign up through a `/c/<code>` link. Replaces the 40% affiliate program; `/affiliates` and `/affiliate-creator-kit` redirect there.
+
 ### Fixed (API + hosted MCP)
 - **No more silent over-compression on queryless requests.** With no `query`, or a filler ask such as "Summarize this context.", `/api/v1/compress` used query-anchored extraction with nothing to anchor on and could return about 20 tokens of an 11,000-token page. Those requests now use dump mode, which keeps about half the input, and the response says so in `notice` and `query_mode: "dump"`.
 - **Deep cuts carry a warning.** When a query keeps under 3% of an input of 1,500 tokens or more, the response includes `compression_warning` with the exact numbers.

@@ -37,6 +37,7 @@ const EXTRA_PROTECTED = [
   "/api/stats",
   "/api/firebase-config",
   "/api/affiliates",
+  "/api/ambassadors",
   "/api/founder-usage",
   "/api/demo/compress",
 ];

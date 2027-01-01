@@ -39,6 +39,7 @@ function buildMatchers() {
   const usageShare = load("api/usage-share.js");
   const stats = load("api/stats.js");
   const affiliates = load("api/affiliates.js");
+  const ambassadors = load("api/ambassadors.js");
   const founderUsage = load("api/founder-usage.js");
   const softProbe = load("api/soft-probe.js");
   const firebaseConfig = load("api/firebase-config.js");
@@ -103,6 +104,7 @@ function buildMatchers() {
     ["/me", { handler: me }],
     ["/api/stats", { handler: stats }],
     ["/api/affiliates", { handler: affiliates }],
+    ["/api/ambassadors", { handler: ambassadors }],
     ["/api/founder-usage", { handler: founderUsage }],
     ["/api/soft-probe", { handler: softProbe }],
     ["/api/firebase-config", { handler: firebaseConfig }],

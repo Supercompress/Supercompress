@@ -1,0 +1,331 @@
+"use strict";
+
+/**
+ * Ambassador program: a monthly compression allowance plus 30% of what referred
+ * customers pay for Pro.
+ *
+ * Durable without Firestore:
+ *   amb_<code>         Firebase Auth stub user (no email, cannot sign in). Its uid reserves the
+ *                      code; claim sc_amb_rec holds the application, status and payout total.
+ *   sc_amb             on the ambassador's own account: { c: code, m: millions of tokens a month }.
+ *                      m is only present while the ambassador is active (stripe.js freeAllowance).
+ *   sc_ref             on a referred account (onboarding.js saveRef), copied to the Pro
+ *                      subscription's metadata at checkout (billing.js).
+ *
+ * Earnings are always derived from Stripe (paid Pro invoices minus refunds), never stored, so a
+ * replayed or dropped webhook cannot change them. Only the amount already paid out is recorded.
+ *
+ * Prepaid credits earn nothing: they can be spent on provider tokens at the gateway, where we keep
+ * a ~10% fee, so a 30% cut would cost more than the sale brings in.
+ */
+
+const COMMISSION_PCT = 30;
+const HOLD_DAYS = 30; // refund window before a commission can be paid out
+const MAX_CREDITS_M = 100_000; // 100B tokens/month: a typo guard, not a policy
+const STUB_PREFIX = "amb_";
+const SITE = "https://www.supercompress.dev";
+
+function fail(status, detail) {
+  return Object.assign(new Error(detail), { status });
+}
+
+const auth = () => require("firebase-admin").auth();
+const patchClaims = (uid, mutator) => require("./billing-ledger").patchUserClaims(uid, mutator);
+const nowSec = () => Math.floor(Date.now() / 1000);
+const stubUid = (code) => STUB_PREFIX + code;
+
+/** Trim to a byte budget: claims cap at 1000 bytes and the text can be any script. */
+function clipBytes(raw, max) {
+  let s = String(raw || "").replace(/\s+/g, " ").trim().slice(0, max);
+  while (Buffer.byteLength(JSON.stringify(s)) - 2 > max) s = s.slice(0, -1);
+  return s.replace(/[\uD800-\uDBFF]$/, "");
+}
+
+function normalizeCode(raw) {
+  const code = require("./onboarding").normalizeRef(raw);
+  return code && code.length >= 3 ? code : null;
+}
+
+function normalizePayoutEmail(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return s.length <= 100 && /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(s) ? s : null;
+}
+
+function normalizeUrl(raw) {
+  const s = String(raw || "").trim();
+  try {
+    const url = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
+    if (!/^https?:$/.test(url.protocol) || !url.hostname.includes(".")) return null;
+    return url.href.length <= 160 ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Monthly tokens granted to an active ambassador, from their account claims. */
+function ambassadorTokens(claims = {}) {
+  const m = Number(claims.sc_amb?.m);
+  return Number.isFinite(m) && m > 0 ? Math.min(m, MAX_CREDITS_M) * 1_000_000 : 0;
+}
+
+async function loadRecord(code) {
+  try {
+    return (await auth().getUser(stubUid(code))).customClaims?.sc_amb_rec || null;
+  } catch (err) {
+    if (err.code === "auth/user-not-found") return null;
+    throw err;
+  }
+}
+
+function publicRecord(code, rec) {
+  return {
+    code,
+    link: `${SITE}/c/${code}`,
+    status: rec.s,
+    credits_m: rec.s === "active" ? Number(rec.m) || 0 : 0,
+    payout_email: rec.y || "",
+    url: rec.w || "",
+    applied_at: rec.t ? new Date(rec.t * 1000).toISOString() : null,
+  };
+}
+
+async function apply(owner, body = {}) {
+  const code = normalizeCode(body.code);
+  if (!code) throw fail(400, "Pick a code of 3 to 40 letters, numbers, dashes or underscores.");
+  const url = normalizeUrl(body.url);
+  if (!url) throw fail(400, "Add a link to your channel, site or profile.");
+  const payout = normalizePayoutEmail(body.payout_email);
+  if (!payout) throw fail(400, "Add a valid PayPal email for payouts.");
+  const pitch = clipBytes(body.pitch, 320);
+  if (!pitch) throw fail(400, "Tell us how you'll share SuperCompress.");
+
+  const existing = owner.customClaims?.sc_amb?.c;
+  if (existing) throw fail(409, `You already applied with the code "${existing}".`);
+
+  try {
+    await auth().createUser({ uid: stubUid(code), displayName: `Ambassador ${code}` });
+  } catch (err) {
+    // Exists: either taken, or left half-written by an earlier attempt. The patch below decides.
+    if (err.code !== "auth/uid-already-exists") throw err;
+  }
+  let taken = false;
+  await patchClaims(stubUid(code), (live) => {
+    const rec = live.sc_amb_rec;
+    taken = Boolean(rec && rec.u !== owner.uid);
+    if (rec) return live;
+    return {
+      ...live,
+      sc_amb_rec: { u: owner.uid, s: "pending", t: nowSec(), w: url, p: pitch, y: payout, paid: 0 },
+    };
+  });
+  if (taken) throw fail(409, "That code is taken. Try another one.");
+  await patchClaims(owner.uid, (live) => ({ ...live, sc_amb: live.sc_amb?.c ? live.sc_amb : { c: code } }));
+  return publicRecord(code, await loadRecord(code));
+}
+
+async function setPayoutEmail(owner, raw) {
+  const code = owner.customClaims?.sc_amb?.c;
+  if (!code) throw fail(404, "No ambassador account found.");
+  const payout = normalizePayoutEmail(raw);
+  if (!payout) throw fail(400, "Add a valid PayPal email for payouts.");
+  await patchClaims(stubUid(code), (live) => ({ ...live, sc_amb_rec: { ...live.sc_amb_rec, y: payout } }));
+  return publicRecord(code, await loadRecord(code));
+}
+
+async function requireRecord(rawCode) {
+  const code = normalizeCode(rawCode);
+  const rec = code ? await loadRecord(code) : null;
+  if (!rec) throw fail(404, "Ambassador not found.");
+  return { code, rec };
+}
+
+/** Approve, resume, or change the monthly credits of an ambassador. */
+async function activate(rawCode, rawCredits) {
+  const credits = Number(rawCredits);
+  if (rawCredits == null || rawCredits === "" || !Number.isInteger(credits) || credits < 0 || credits > MAX_CREDITS_M) {
+    throw fail(400, `Monthly credits must be a whole number of millions, 0 to ${MAX_CREDITS_M}.`);
+  }
+  const { code, rec } = await requireRecord(rawCode);
+  await patchClaims(stubUid(code), (live) => {
+    const { e, ...prev } = live.sc_amb_rec;
+    return { ...live, sc_amb_rec: { ...prev, s: "active", m: credits } };
+  });
+  await patchClaims(rec.u, (live) => ({ ...live, sc_amb: { c: code, m: credits } }));
+  return { ...publicRecord(code, await loadRecord(code)), uid: rec.u, newly_approved: rec.s === "pending" };
+}
+
+/** Stop credits and new commission. Commission earned before now stays payable. */
+async function pause(rawCode) {
+  const { code, rec } = await requireRecord(rawCode);
+  if (rec.s !== "active") throw fail(409, "Only an active ambassador can be paused.");
+  await patchClaims(stubUid(code), (live) => ({
+    ...live,
+    sc_amb_rec: { ...live.sc_amb_rec, s: "paused", e: live.sc_amb_rec.e || nowSec() },
+  }));
+  await patchClaims(rec.u, (live) => ({ ...live, sc_amb: { c: code } }));
+  return publicRecord(code, await loadRecord(code));
+}
+
+/** Remove a pending application: frees the code and lets the person apply again. */
+async function decline(rawCode) {
+  const { code, rec } = await requireRecord(rawCode);
+  if (rec.s !== "pending") throw fail(409, "Only a pending application can be declined.");
+  await patchClaims(rec.u, (live) => {
+    const { sc_amb, ...rest } = live;
+    return sc_amb?.c === code ? rest : live;
+  }).catch((err) => {
+    if (err.code !== "auth/user-not-found") throw err; // account deleted since applying
+  });
+  await auth().deleteUser(stubUid(code));
+  return { code, status: "declined" };
+}
+
+const idOf = (ref) => (ref && typeof ref === "object" ? ref.id : ref) || null;
+
+async function collect(list) {
+  const out = [];
+  for await (const item of list) out.push(item);
+  return out;
+}
+
+/** Commission on one paid invoice, or null when nothing was collected for it. */
+function invoiceCommission(invoice, chargeByIntent) {
+  let collected = 0;
+  let kept = 0;
+  let paidAt = 0;
+  for (const p of invoice.payments?.data || []) {
+    if (p.status !== "paid") continue;
+    const charge = chargeByIntent.get(idOf(p.payment?.payment_intent));
+    if (!charge || charge.status !== "succeeded") continue;
+    collected += charge.amount_captured;
+    kept += charge.disputed ? 0 : charge.amount_captured - charge.amount_refunded;
+    paidAt = Math.max(paidAt, charge.created);
+  }
+  if (!collected) return null;
+  const base = Math.min(invoice.amount_paid, invoice.total_excluding_tax ?? invoice.amount_paid);
+  // Ratio, not the charge amount: the charge can be in the customer's local currency.
+  return { paidAt, cents: Math.floor((base * (kept / collected) * COMMISSION_PCT) / 100 + 1e-6) };
+}
+
+/** Live earnings for a code, from Stripe. */
+async function earnings(stripe, code, rec, now = nowSec()) {
+  const proPlan = require("./pro-plan");
+  const found = await collect(
+    stripe.subscriptions.search({ query: `metadata['sc_ref']:'${code}'`, limit: 100 })
+  );
+  const subs = found.filter((s) => proPlan.isProSubscription(s) && s.metadata?.user_id !== rec.u);
+  const out = { trialing: 0, paying: 0, customers_paid: 0, earned_cents: 0, pending_cents: 0 };
+  const paidCustomers = new Set();
+  const chargesByCustomer = new Map();
+  // ponytail: two Stripe calls per referred customer, in series. Batch this once an ambassador
+  // brings in hundreds of customers.
+  for (const sub of subs) {
+    if (sub.status === "trialing") out.trialing += 1;
+    if (sub.status === "active") out.paying += 1;
+    const invoices = await collect(
+      stripe.invoices.list({ subscription: sub.id, status: "paid", limit: 100, expand: ["data.payments"] })
+    );
+    if (!invoices.some((i) => i.amount_paid > 0)) continue;
+    const customer = idOf(sub.customer);
+    if (!chargesByCustomer.has(customer)) {
+      const charges = await collect(stripe.charges.list({ customer, limit: 100 }));
+      chargesByCustomer.set(customer, new Map(charges.map((c) => [idOf(c.payment_intent), c])));
+    }
+    for (const invoice of invoices) {
+      if (!(invoice.amount_paid > 0)) continue;
+      const hit = invoiceCommission(invoice, chargesByCustomer.get(customer));
+      if (!hit || (rec.e && hit.paidAt > rec.e)) continue;
+      if (hit.cents > 0) paidCustomers.add(customer);
+      out.earned_cents += hit.cents;
+      if (hit.paidAt + HOLD_DAYS * 86400 > now) out.pending_cents += hit.cents;
+    }
+  }
+  out.customers_paid = paidCustomers.size;
+  out.paid_out_cents = Number(rec.paid) || 0;
+  // A refund after a payout makes this negative; it carries over against the next commissions.
+  out.balance_cents = out.earned_cents - out.pending_cents - out.paid_out_cents;
+  out.payable_cents = Math.max(0, out.balance_cents);
+  return out;
+}
+
+/** Record a payout already sent by hand. paid_before guards against a double click. */
+async function recordPayout(stripe, rawCode, amountCents, paidBeforeCents) {
+  const { code, rec } = await requireRecord(rawCode);
+  const amount = Number(amountCents);
+  if (!Number.isInteger(amount) || amount <= 0) throw fail(400, "Payout must be a positive amount in cents.");
+  if (rec.s === "pending") throw fail(409, "Approve this ambassador first.");
+  const { payable_cents } = await earnings(stripe, code, rec);
+  if (amount > payable_cents) throw fail(409, `Only $${(payable_cents / 100).toFixed(2)} is payable right now.`);
+  let stale = false;
+  await patchClaims(stubUid(code), (live) => {
+    const r = live.sc_amb_rec;
+    stale = (Number(r.paid) || 0) !== Number(paidBeforeCents);
+    if (stale) return live;
+    return { ...live, sc_amb_rec: { ...r, paid: (Number(r.paid) || 0) + amount, pt: nowSec() } };
+  });
+  if (stale) throw fail(409, "This payout was already recorded. Refresh the page.");
+  return { code, paid_out_cents: (Number(rec.paid) || 0) + amount };
+}
+
+/** Every application and ambassador, with signup counts per code. Founder only. */
+async function listAll(stripe) {
+  const records = [];
+  const people = new Map();
+  const signups = new Map();
+  let pageToken;
+  do {
+    const page = await auth().listUsers(1000, pageToken);
+    for (const u of page.users) {
+      const claims = u.customClaims || {};
+      if (u.uid.startsWith(STUB_PREFIX) && claims.sc_amb_rec) {
+        records.push({ code: u.uid.slice(STUB_PREFIX.length), rec: claims.sc_amb_rec });
+        continue;
+      }
+      if (claims.sc_amb?.c) people.set(u.uid, { name: u.displayName || "", email: u.email || "" });
+      if (claims.sc_ref) signups.set(claims.sc_ref, (signups.get(claims.sc_ref) || 0) + 1);
+    }
+    pageToken = page.pageToken;
+  } while (pageToken);
+
+  const rows = [];
+  for (const { code, rec } of records) {
+    let stats = null;
+    if (rec.s !== "pending") {
+      stats = await earnings(stripe, code, rec).catch((err) => {
+        console.warn("ambassador earnings failed:", code, err.message || err);
+        return null;
+      });
+    }
+    rows.push({
+      ...publicRecord(code, rec),
+      ...(people.get(rec.u) || { name: "", email: "" }),
+      credits_m: Number(rec.m) || 0,
+      pitch: rec.p || "",
+      signups: signups.get(code) || 0,
+      paid_out_cents: Number(rec.paid) || 0,
+      last_payout_at: rec.pt ? new Date(rec.pt * 1000).toISOString() : null,
+      stats,
+    });
+  }
+  const order = { pending: 0, active: 1, paused: 2 };
+  return rows.sort((a, b) => order[a.status] - order[b.status] || String(b.applied_at).localeCompare(a.applied_at));
+}
+
+module.exports = {
+  COMMISSION_PCT,
+  HOLD_DAYS,
+  ambassadorTokens,
+  normalizeCode,
+  normalizeUrl,
+  clipBytes,
+  loadRecord,
+  publicRecord,
+  apply,
+  setPayoutEmail,
+  activate,
+  pause,
+  decline,
+  earnings,
+  recordPayout,
+  listAll,
+};

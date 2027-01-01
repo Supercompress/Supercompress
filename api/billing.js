@@ -265,7 +265,7 @@ async function handleGet(req, res, user) {
   });
 
   const proInfo = pro.proSummary(claims);
-  const trialRequired = pro.requiresProTrial(claims) && !(creditBalance > 0);
+  const trialRequired = pro.requiresProTrial(claims) && !(creditBalance > 0) && !(freeCap > 0);
   const limitReached = !isComped(claims) && !legacyMetered && freeRemaining === 0 && !(creditBalance > 0);
 
   return json(res, 200, {
@@ -481,6 +481,8 @@ async function startProCheckout(res, user, body, existingSub, stripeBilling) {
     kind: "pro_subscription",
     sale_id: couponId ? sale.id : "",
     auto_renew: autoRenew ? "1" : "0",
+    // Ambassador commission is computed from subscriptions carrying this code.
+    ...(claims.sc_ref ? { sc_ref: String(claims.sc_ref) } : {}),
   };
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",

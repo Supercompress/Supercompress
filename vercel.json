@@ -13,6 +13,16 @@
   "trailingSlash": false,
   "redirects": [
     {
+      "source": "/affiliates",
+      "destination": "/ambassadors",
+      "permanent": true
+    },
+    {
+      "source": "/affiliate-creator-kit",
+      "destination": "/ambassadors",
+      "permanent": true
+    },
+    {
       "source": "/chatgpt-traffic",
       "destination": "/ai-search",
       "permanent": true
@@ -1821,12 +1831,8 @@
       "destination": "/research.html"
     },
     {
-      "source": "/affiliates",
-      "destination": "/affiliates.html"
-    },
-    {
-      "source": "/affiliate-creator-kit",
-      "destination": "/affiliate-creator-kit.html"
+      "source": "/ambassadors",
+      "destination": "/ambassadors.html"
     },
     {
       "source": "/founder",

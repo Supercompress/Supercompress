@@ -5,7 +5,7 @@
 
 const { expandPackedDays, fillMonthGap, mergeDays } = require("./usage-days");
 
-const STUB_RE = /^(sck_|sc_lnk_|sc_at_|sc_ac_|sc_aff_)/;
+const STUB_RE = /^(amb_|sck_|sc_lnk_|sc_at_|sc_ac_|sc_aff_)/;
 
 function monthKey(d = new Date()) {
   return d.toISOString().slice(0, 7);

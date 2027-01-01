@@ -57,13 +57,15 @@ function onboardBonusTokens() {
  *   Pro (trial or paid)            → Pro included tokens (trial: smaller trial allowance)
  *   post-paywall account, no Pro   → 0 (hard paywall: start the free trial)
  *   everyone else (grandfathered)  → 1M free
+ *   active ambassador              → their monthly grant, on top of any of the above
  */
 function freeAllowance(claims = {}) {
   const pro = require("./pro-plan");
+  const granted = require("./ambassadors").ambassadorTokens(claims);
   const included = pro.proIncludedTokens(claims);
-  if (included != null) return included;
-  if (pro.requiresProTrial(claims)) return 0;
-  return FREE_TOKENS_PER_MONTH;
+  if (included != null) return included + granted;
+  if (pro.requiresProTrial(claims)) return granted;
+  return FREE_TOKENS_PER_MONTH + granted;
 }
 
 /**

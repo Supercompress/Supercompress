@@ -1,0 +1,181 @@
+/** Ambassador program. Run: node --test api/_lib/ambassadors.test.js */
+const { describe, it, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+
+const users = new Map();
+const missing = () => Object.assign(new Error("no user"), { code: "auth/user-not-found" });
+const fakeAuth = {
+  async getUser(uid) { if (!users.has(uid)) throw missing(); return structuredClone(users.get(uid)); },
+  async createUser({ uid, displayName }) {
+    if (users.has(uid)) throw Object.assign(new Error("exists"), { code: "auth/uid-already-exists" });
+    users.set(uid, { uid, displayName, customClaims: {} });
+  },
+  async setCustomUserClaims(uid, claims) {
+    assert.ok(Buffer.byteLength(JSON.stringify(claims)) <= 1000, "claims over Firebase's 1000 byte cap");
+    users.get(uid).customClaims = structuredClone(claims);
+  },
+  async deleteUser(uid) { users.delete(uid); },
+  async listUsers() { return { users: [...users.values()] }; },
+};
+Object.defineProperty(require("firebase-admin"), "auth", { value: () => fakeAuth, configurable: true });
+const amb = require("./ambassadors");
+const { freeAllowance } = require("./stripe");
+
+const DAY = 86400;
+const NOW = Math.floor(Date.now() / 1000);
+const form = { code: "Maya", url: "youtube.com/@maya", pitch: "Videos", payout_email: "Maya@Example.com" };
+const person = (uid, claims = {}) => {
+  users.set(uid, { uid, email: `${uid}@example.com`, customClaims: claims });
+  return users.get(uid);
+};
+const claims = (uid) => users.get(uid).customClaims;
+
+/** sales: [{ uid, ageDays, paid, refunded?, disputed?, status?, tax? }], one customer each. */
+function fakeStripe(sales) {
+  const list = (items) => (async function* () { yield* items; })();
+  return {
+    subscriptions: {
+      search: ({ query }) => list(query === "metadata['sc_ref']:'maya'" ? sales.map((s, i) => ({
+        id: `sub_${i}`, customer: `cus_${i}`, status: s.status || "active",
+        metadata: { plan_id: s.plan || "sc_pro", user_id: s.uid || `u${i}`, sc_ref: "maya" },
+      })) : []),
+    },
+    invoices: {
+      list: ({ subscription }) => {
+        const i = Number(subscription.slice(4));
+        const s = sales[i];
+        return list([{
+          amount_paid: s.paid, total_excluding_tax: s.paid - (s.tax || 0),
+          payments: { data: s.paid ? [{ status: "paid", payment: { payment_intent: `pi_${i}` } }] : [] },
+        }]);
+      },
+    },
+    charges: {
+      list: ({ customer }) => {
+        const i = Number(customer.slice(4));
+        const s = sales[i];
+        const rate = s.rate || 1;
+        return list([
+          { payment_intent: `pi_${i}`, status: "succeeded", amount_captured: s.paid * rate, amount_refunded: (s.refunded || 0) * rate, disputed: Boolean(s.disputed), created: NOW - s.ageDays * DAY },
+          // A credit top-up by the same customer: must never earn commission.
+          { payment_intent: "pi_topup", status: "succeeded", amount_captured: 50_000, amount_refunded: 0, created: NOW - 90 * DAY },
+        ]);
+      },
+    },
+  };
+}
+
+beforeEach(() => users.clear());
+
+describe("applications", () => {
+  it("applies, gets approved with credits, and can be paused", async () => {
+    const owner = person("maya-uid", { sc_paywall: 1, sc_credit_balance_usd: 5 });
+    const mine = await amb.apply(owner, form);
+    assert.equal(mine.status, "pending");
+    assert.equal(mine.link, "https://www.supercompress.dev/c/maya");
+    assert.equal(mine.payout_email, "maya@example.com");
+    assert.equal(freeAllowance(claims("maya-uid")), 0, "no credits before approval");
+
+    const active = await amb.activate("maya", 250);
+    assert.equal(active.newly_approved, true);
+    assert.equal(freeAllowance(claims("maya-uid")), 250_000_000);
+    assert.equal(claims("maya-uid").sc_credit_balance_usd, 5, "wallet untouched");
+    assert.equal((await amb.activate("maya", 300)).newly_approved, false);
+
+    await amb.pause("maya");
+    assert.equal(freeAllowance(claims("maya-uid")), 0);
+    assert.ok((await amb.loadRecord("maya")).e);
+    await amb.activate("maya", 300);
+    assert.equal((await amb.loadRecord("maya")).e, undefined);
+  });
+
+  it("gives a code to one person only, and one code per person", async () => {
+    await amb.apply(person("first"), form);
+    await assert.rejects(amb.apply(person("second"), form), { status: 409 });
+    assert.equal(claims("second").sc_amb, undefined);
+    await assert.rejects(amb.apply(await fakeAuth.getUser("first"), { ...form, code: "other" }), { status: 409 });
+  });
+
+  it("finishes an application that failed halfway", async () => {
+    await fakeAuth.createUser({ uid: "amb_maya" });
+    assert.equal((await amb.apply(person("first"), form)).status, "pending");
+  });
+
+  it("declining frees the code", async () => {
+    await amb.apply(person("first"), form);
+    await amb.decline("maya");
+    assert.equal(claims("first").sc_amb, undefined);
+    assert.equal((await amb.apply(person("second"), form)).status, "pending");
+    await amb.activate("maya", 1);
+    await assert.rejects(amb.decline("maya"), { status: 409 });
+  });
+
+  it("rejects bad input and fits long text in any script under the claims cap", async () => {
+    const owner = person("x");
+    for (const bad of [{ code: "ab" }, { code: "a b c" }, { url: "javascript:alert(1)" }, { url: "nope" }, { pitch: " " }, { payout_email: "x" }]) {
+      await assert.rejects(amb.apply(owner, { ...form, ...bad }), { status: 400 }, JSON.stringify(bad));
+    }
+    await amb.apply(owner, {
+      code: "c".repeat(40), pitch: "😀\"\n".repeat(200), url: `https://example.com/${"a".repeat(135)}`,
+      payout_email: `${"p".repeat(80)}@example.com`,
+    });
+    for (const bad of [-1, 1.5, "", null, 1e9]) await assert.rejects(amb.activate("c".repeat(40), bad), { status: 400 });
+  });
+});
+
+describe("allowance", () => {
+  it("adds to Pro and to the grandfathered free tier, and ignores junk", () => {
+    const sc_amb = { c: "maya", m: 50 };
+    assert.equal(freeAllowance({ sc_amb }), 51_000_000);
+    assert.equal(freeAllowance({ sc_amb, sc_pro: "active", sc_pro_end: NOW + DAY }), 150_000_000);
+    for (const m of [undefined, -5, "x", NaN]) assert.equal(amb.ambassadorTokens({ sc_amb: { c: "maya", m } }), 0);
+  });
+});
+
+describe("earnings", () => {
+  const rec = { u: "maya-uid", s: "active", paid: 0 };
+  const run = (sales, r = rec) => amb.earnings(fakeStripe(sales), "maya", r);
+
+  it("pays 30% of Pro and holds new payments for 30 days", async () => {
+    const e = await run([{ paid: 1000, ageDays: 40 }, { paid: 400, ageDays: 2 }, { paid: 0, ageDays: 1, status: "trialing" }]);
+    assert.deepEqual(
+      [e.earned_cents, e.pending_cents, e.payable_cents, e.paying, e.trialing, e.customers_paid],
+      [420, 120, 300, 2, 1, 2]
+    );
+  });
+  it("drops refunds, disputes, tax, other plans and the ambassador's own subscription", async () => {
+    assert.equal((await run([{ paid: 1000, refunded: 1000, ageDays: 40 }])).earned_cents, 0);
+    assert.equal((await run([{ paid: 1000, refunded: 500, ageDays: 40 }])).earned_cents, 150);
+    assert.equal((await run([{ paid: 1000, disputed: true, ageDays: 40 }])).earned_cents, 0);
+    assert.equal((await run([{ paid: 1100, tax: 100, ageDays: 40 }])).earned_cents, 300);
+    assert.equal((await run([{ paid: 1000, ageDays: 40, plan: "payg" }])).earned_cents, 0);
+    assert.equal((await run([{ paid: 1000, ageDays: 40, uid: "maya-uid" }])).earned_cents, 0);
+  });
+  it("uses the invoice currency when the card was charged in another one", async () => {
+    assert.equal((await run([{ paid: 1000, ageDays: 40, rate: 150 }])).earned_cents, 300);
+  });
+  it("stops at the pause date and carries a refund after payout forward", async () => {
+    const paused = { ...rec, s: "paused", e: NOW - 50 * DAY };
+    assert.equal((await run([{ paid: 1000, ageDays: 60 }, { paid: 1000, ageDays: 40 }], paused)).earned_cents, 300);
+    const e = await run([{ paid: 1000, refunded: 1000, ageDays: 60 }], { ...rec, paid: 300 });
+    assert.deepEqual([e.balance_cents, e.payable_cents], [-300, 0]);
+  });
+});
+
+describe("payouts", () => {
+  it("records once, and never more than is payable", async () => {
+    await amb.apply(person("maya-uid"), form);
+    await amb.activate("maya", 0);
+    const stripe = fakeStripe([{ paid: 2000, ageDays: 40 }]);
+    await assert.rejects(amb.recordPayout(stripe, "maya", 601, 0), { status: 409 });
+    assert.equal((await amb.recordPayout(stripe, "maya", 300, 0)).paid_out_cents, 300);
+    await assert.rejects(amb.recordPayout(stripe, "maya", 300, 0), { status: 409 }, "double click");
+    assert.equal((await amb.recordPayout(stripe, "maya", 300, 300)).paid_out_cents, 600);
+  });
+  it("lists everyone with signup counts", async () => {
+    await amb.apply(person("maya-uid"), form);
+    person("fan", { sc_ref: "maya" });
+    const [row] = await amb.listAll(fakeStripe([]));
+    assert.deepEqual([row.code, row.signups, row.email, row.stats], ["maya", 1, "maya-uid@example.com", null]);
+  });
+});

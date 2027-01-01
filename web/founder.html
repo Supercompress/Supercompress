@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Founder | SuperCompress</title>
-  <meta name="description" content="SuperCompress founder dashboard, affiliate program management and analytics." />
+  <meta name="description" content="SuperCompress founder dashboard, ambassador program management and analytics." />
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" href="/favicon-chevron.ico?v=3" sizes="any" />
   <link rel="icon" href="/assets/img/favicon-chevron.svg?v=3" type="image/svg+xml" />
@@ -455,68 +455,7 @@
       color: var(--brand-dark);
     }
 
-    .int-ref-box {
-      background: var(--bg-card);
-      border: 0.5px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin-bottom: 24px;
-    }
-    .int-ref-url {
-      flex: 1;
-      font-family: var(--mono);
-      padding: 10px 12px;
-      border-radius: var(--radius);
-      background: var(--bg-input);
-      font-size: 13px;
-      color: var(--brand);
-      word-break: break-all;
-      min-width: 0;
-    }
-    .int-ref-copy {
-      padding: 10px 16px;
-      border-radius: var(--radius);
-      border: none;
-      background: var(--brand);
-      color: #fff;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.2s;
-      white-space: nowrap;
-    }
-    .int-ref-copy:hover { background: var(--brand-hover); }
-    .int-ref-copy.copied { background: var(--green); }
 
-    .int-register {
-      display: none;
-      max-width: 540px;
-      margin-bottom: 24px;
-    }
-    .int-register.is-active { display: block; }
-    .int-register-card {
-      background: var(--bg-card);
-      border: 0.5px solid var(--border);
-      border-radius: var(--radius);
-      padding: 28px 28px;
-      box-shadow: var(--shadow);
-    }
-    .int-register-card h3 {
-      font-family: var(--serif);
-      font-size: 24px;
-      font-weight: 300;
-      margin-bottom: 4px;
-    }
-    .int-register-card .int-register-sub {
-      font-size: 13px;
-      color: var(--text-muted);
-      margin-bottom: 20px;
-      line-height: 1.5;
-    }
     .int-field {
       margin-bottom: 16px;
     }
@@ -612,7 +551,6 @@
     .int-status--pending { background: var(--amber-bg); color: var(--amber); }
     .int-status--confirmed { background: var(--green-bg); color: var(--green); }
     .int-status--founder { background: var(--amber-bg); color: var(--amber); }
-    .int-status--affiliate { background: var(--brand-soft); color: var(--brand); }
 
     .int-loader {
       display: flex;
@@ -678,20 +616,6 @@
       margin-bottom: 24px;
     }
 
-    .int-conv-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 0;
-      border-bottom: 0.5px solid var(--border);
-      font-size: 13px;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .int-conv-item:last-child { border-bottom: none; }
-    .int-conv-user { color: var(--text); }
-    .int-conv-date { color: var(--text-dim); font-size: 12px; }
-    .int-conv-amount { font-weight: 500; color: var(--green); }
 
     .int-summary-bar {
       display: grid;
@@ -716,7 +640,6 @@
       .int-logo small { display: block; width: fit-content; margin: 6px 0 0; }
       .int-header-right { width: 100%; justify-content: space-between; }
       .int-user-badge { min-width: 0; flex: 1; }
-      .int-ref-copy { width: 100%; }
       .int-auth { padding-top: 36px; }
     }
   </style>
@@ -786,27 +709,16 @@
     <!-- Entry: Role Selection -->
     <div class="int-entry" id="int-entry">
       <h1>SuperCompress Founder</h1>
-      <p>Affiliate dashboard, launch assets, creator media kit, and setup instructions for people helping distribute SuperCompress.</p>
+      <p>The ambassador program, and setup instructions for people helping distribute SuperCompress.</p>
       <div class="int-role-grid">
-        <div class="int-role-card" data-role="affiliate">
-          <div class="int-role-icon">Aff</div>
-          <h2>Affiliate Marketer</h2>
-          <p>Sign in with Google, get your referral link, and track your earnings, conversions, and pending payouts in real time.</p>
-          <span class="int-role-tag">40% recurring commission</span>
-        </div>
-        <a class="int-role-card" href="/affiliate-creator-kit">
-          <div class="int-role-icon">Kit</div>
-          <h2>Creator Media Kit</h2>
-          <p>Copy-ready posts, video scripts, newsletter blurbs, disclosure text, and demo angles for affiliates.</p>
-          <span class="int-role-tag">Share assets</span>
+        <a class="int-role-card" href="/ambassadors">
+          <div class="int-role-icon">Amb</div>
+          <h2>Ambassador Program</h2>
+          <p>Apply, get your link, and see your earnings and free monthly credits.</p>
+          <span class="int-role-tag">30% of Pro payments</span>
         </a>
       </div>
       <div class="int-resource-grid">
-        <a class="int-resource-card" href="/affiliate-creator-kit">
-          <strong>Creator kit</strong>
-          <span>Tweets, DMs, emails, and copy for affiliates sharing SuperCompress.</span>
-          <em>Open creator kit</em>
-        </a>
         <a class="int-resource-card" href="https://docs.supercompress.dev/coding-agents">
           <strong>Setup instructions</strong>
           <span>Install and configure the coding-agent proxy with `supercompress setup`.</span>
@@ -822,11 +734,6 @@
           <span>SEO and outreach page for teams compressing scraped research before RAG.</span>
           <em>Open page</em>
         </a>
-        <a class="int-resource-card" href="/affiliates">
-          <strong>Affiliate landing</strong>
-          <span>Public affiliate signup page with program details and the 40% offer.</span>
-          <em>Open public page</em>
-        </a>
         <a class="int-resource-card" href="/dashboard?signup=1">
           <strong>Customer signup</strong>
           <span>Direct path for new users to sign up and create a SuperCompress API key.</span>
@@ -837,7 +744,7 @@
         <div class="int-role-card" data-role="founder">
           <div class="int-role-icon">Adm</div>
           <h2>Founder Admin</h2>
-          <p>View affiliates, aggregate analytics, conversion data, and payout summaries across the entire program.</p>
+          <p>Review ambassadors, set their credits, record payouts, and see usage across all accounts.</p>
           <span class="int-role-tag int-role-tag--founder">Admin access</span>
         </div>
       </div>
@@ -847,7 +754,7 @@
     <div class="int-auth" id="int-auth">
       <div class="int-auth-card">
         <h2 id="int-auth-title">Sign in</h2>
-        <p id="int-auth-desc">Continue with your Google account to access the affiliate dashboard.</p>
+        <p id="int-auth-desc">Continue with your Google account.</p>
         <button type="button" class="int-btn-google" id="int-btn-google">
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
             <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
@@ -862,111 +769,15 @@
       </div>
     </div>
 
-    <!-- Dashboard: Affiliate -->
-    <div class="int-dash" id="int-dash-affiliate">
-      <!-- Welcome & referral link shown after register -->
-      <div id="int-affiliate-loaded" class="hidden">
-
-        <div class="int-welcome">
-          <h2>Your Affiliate Dashboard</h2>
-          <p id="int-aff-subtitle">Track your referrals, conversions, and earnings.</p>
-        </div>
-
-        <!-- Referral link -->
-        <div class="int-ref-box" id="int-ref-box">
-          <code class="int-ref-url" id="int-ref-url">-</code>
-          <button type="button" class="int-ref-copy" id="int-ref-copy">Copy link</button>
-        </div>
-
-        <!-- Stats -->
-        <div class="int-stats-grid">
-          <div class="int-stat-card">
-            <div class="int-stat-label">Total visits</div>
-            <div class="int-stat-value int-stat-value--brand" id="int-stat-visits">-</div>
-            <div class="int-stat-note">Unique visitors: <span id="int-stat-unique">-</span></div>
-          </div>
-          <div class="int-stat-card">
-            <div class="int-stat-label">Conversions</div>
-            <div class="int-stat-value int-stat-value--green" id="int-stat-conversions">-</div>
-            <div class="int-stat-note">Signed up through your link</div>
-          </div>
-          <div class="int-stat-card">
-            <div class="int-stat-label">Pending payout</div>
-            <div class="int-stat-value int-stat-value--amber" id="int-stat-pending">-</div>
-            <div class="int-stat-note">Est. commission at 40%</div>
-          </div>
-          <div class="int-stat-card">
-            <div class="int-stat-label">Total paid out</div>
-            <div class="int-stat-value" id="int-stat-paid">-</div>
-            <div class="int-stat-note">Since joining</div>
-          </div>
-        </div>
-
-        <!-- Recent conversions -->
-        <div class="int-section">
-          <div class="int-section-header">
-            <h2>Recent conversions</h2>
-            <span class="int-badge" id="int-conv-count">0 total</span>
-          </div>
-          <div class="int-table-wrap">
-            <div id="int-conv-list">
-              <div class="int-empty">No conversions yet. Share your link to start earning.</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Register form (shown if not registered) -->
-      <div id="int-affiliate-register" class="hidden">
-        <div class="int-welcome">
-          <h2>Welcome to the Affiliate Program</h2>
-          <p>Fill in your details to get your referral link instantly.</p>
-        </div>
-        <div class="int-register is-active">
-          <div class="int-register-card">
-            <h3>Your info</h3>
-            <p class="int-register-sub">We'll generate a referral slug from your Google profile name.</p>
-            <div class="int-field">
-              <label>Your name (from Google)</label>
-              <input type="text" id="int-reg-name" readonly />
-              <div class="int-field-hint">Your referral slug will be: <span id="int-reg-slug-preview" style="color:var(--brand)">-</span></div>
-            </div>
-            <div class="int-field">
-              <label>Email (from Google)</label>
-              <input type="text" id="int-reg-email" readonly />
-            </div>
-            <div class="int-field">
-              <label>Website / social link</label>
-              <input type="text" id="int-reg-website" placeholder="e.g. yourblog.com, @yourhandle" />
-            </div>
-            <div class="int-field">
-              <label>How will you promote SuperCompress?</label>
-              <input type="text" id="int-reg-audience" placeholder="e.g. Newsletter, YouTube, blog, Twitter/X" />
-            </div>
-            <div class="int-field">
-              <label>PayPal email <span style="color:var(--text-dim);font-weight:400;">(for payouts)</span></label>
-              <input type="email" id="int-reg-paypal" placeholder="your-paypal@example.com" />
-            </div>
-            <div class="int-error" id="int-reg-error"></div>
-            <button type="button" class="int-btn-primary" id="int-reg-submit">Generate my referral link</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="int-loader" id="int-affiliate-loading">
-        <span>Loading your dashboard…</span>
-      </div>
-    </div>
-
     <!-- Dashboard: Founder Admin -->
     <div class="int-dash" id="int-dash-founder">
       <div class="int-welcome">
         <h2>Founder Admin</h2>
-        <p>All-account usage, savings, and the affiliate program.</p>
+        <p>All-account usage, savings, and the ambassador program.</p>
       </div>
 
       <div class="int-loader" id="int-founder-loading">
-        <span>Loading affiliate data…</span>
+        <span>Loading…</span>
       </div>
 
       <div id="int-founder-loaded" class="hidden">
@@ -1092,62 +903,55 @@
         <!-- Summary -->
         <div class="int-summary-bar" id="int-founder-summary">
           <div class="int-summary-card">
-            <div class="int-stat-label">Total affiliates</div>
-            <div class="int-stat-value int-stat-value--brand" id="int-admin-affiliates">-</div>
+            <div class="int-stat-label">Ambassadors</div>
+            <div class="int-stat-value int-stat-value--brand" id="int-amb-active">-</div>
           </div>
           <div class="int-summary-card">
-            <div class="int-stat-label">Total visits</div>
-            <div class="int-stat-value" id="int-admin-visits">-</div>
+            <div class="int-stat-label">To review</div>
+            <div class="int-stat-value" id="int-amb-pending">-</div>
           </div>
           <div class="int-summary-card">
-            <div class="int-stat-label">Conversions</div>
-            <div class="int-stat-value int-stat-value--green" id="int-admin-conversions">-</div>
+            <div class="int-stat-label">Paying customers</div>
+            <div class="int-stat-value int-stat-value--green" id="int-amb-paying">-</div>
           </div>
           <div class="int-summary-card">
-            <div class="int-stat-label">Pending payout</div>
-            <div class="int-stat-value int-stat-value--amber" id="int-admin-pending">-</div>
+            <div class="int-stat-label">Ready to pay out</div>
+            <div class="int-stat-value int-stat-value--amber" id="int-amb-payable">-</div>
           </div>
           <div class="int-summary-card">
             <div class="int-stat-label">Paid out</div>
-            <div class="int-stat-value" id="int-admin-paid">-</div>
+            <div class="int-stat-value" id="int-amb-paid">-</div>
           </div>
         </div>
 
-        <!-- Affiliates table -->
+        <!-- Ambassadors -->
         <div class="int-section">
           <div class="int-section-header">
-            <h2>All Affiliates</h2>
-            <span class="int-badge" id="int-admin-count">0</span>
+            <h2>Ambassadors</h2>
+            <span class="int-badge" id="int-amb-count">0</span>
           </div>
+          <p id="int-amb-msg" role="status" style="font-size:13px;min-height:1.4em;margin-bottom:8px;"></p>
           <div class="int-table-wrap">
             <table class="int-table">
               <thead>
                 <tr>
-                  <th>Affiliate</th>
-                  <th>Slug</th>
-                  <th>Email</th>
-                  <th>Visits</th>
-                  <th>Unique</th>
-                  <th>Conversions</th>
-                  <th>Pending $</th>
-                  <th>Paid $</th>
-                  <th>Joined</th>
+                  <th>Person</th>
+                  <th>Code</th>
+                  <th>Signups</th>
+                  <th>Trial / paying</th>
+                  <th>On hold</th>
+                  <th>Ready</th>
+                  <th>Paid</th>
+                  <th>Credits (M tokens/mo)</th>
+                  <th></th>
                 </tr>
               </thead>
-              <tbody id="int-admin-tbody">
-                <tr><td colspan="9" class="int-empty">No affiliates yet.</td></tr>
-              </tbody>
+              <tbody id="int-amb-tbody"></tbody>
             </table>
           </div>
         </div>
 
-        <!-- Founder notes -->
-        <div class="int-section">
-          <a href="/api/affiliates?view=admin" target="_blank" class="int-founder-link" style="display:inline-flex;margin-right:8px;">
-            Export raw JSON
-          </a>
-          <span style="font-size:12px;color:var(--text-dim);">Paste payouts report into your spreadsheet tool.</span>
-        </div>
+        <p style="font-size:12px;color:var(--text-dim);">Send payouts from PayPal first, then record them here. Recording does not move money.</p>
       </div>
     </div>
 
@@ -1170,7 +974,7 @@
     import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence } from "firebase/auth";
 
     /* ── State ── */
-    let selectedRole = null;    // "affiliate" | "founder"
+    let selectedRole = null;    // "founder" or null
     let auth = null;
     let currentUser = null;
     let idToken = null;
@@ -1186,14 +990,14 @@
       try {
         const role = window.sessionStorage.getItem(ROLE_STORAGE_KEY);
         if (role === "founder") return IS_FOUNDER_HOST ? "founder" : null;
-        return role === "affiliate" ? role : null;
+        return null;
       } catch (_) {
         return null;
       }
     }
 
     function setSelectedRole(role) {
-      selectedRole = role === "founder" ? (IS_FOUNDER_HOST ? "founder" : null) : role === "affiliate" ? "affiliate" : null;
+      selectedRole = role === "founder" ? (IS_FOUNDER_HOST ? "founder" : null) : null;
       try {
         if (selectedRole) {
           window.sessionStorage.setItem(ROLE_STORAGE_KEY, selectedRole);
@@ -1238,11 +1042,6 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || res.statusText);
       return data;
-    }
-
-    /* ── Slug preview ── */
-    function slugify(name) {
-      return name.toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^[0-9]+/, "").slice(0, 40) || "affiliate";
     }
 
     /* ── UI Helpers ── */
@@ -1306,12 +1105,10 @@
             currentUser = user;
             show($("int-entry"));
             hide($("int-auth"));
-            hide($("int-dash-affiliate"));
             hide($("int-dash-founder"));
           }
         } else if (selectedRole) {
           // User signed out, show entry
-          hide($("int-dash-affiliate"));
           hide($("int-dash-founder"));
           hide($("int-user-area"));
           currentUser = null;
@@ -1360,13 +1157,10 @@
 
       hide($("int-auth"));
 
-      if (selectedRole === "affiliate") {
-        await loadAffiliateDashboard();
-      } else if (selectedRole === "founder") {
+      if (selectedRole === "founder") {
         // Authorization is enforced server-side on founder APIs.
         await loadFounderDashboard();
       } else {
-        hide($("int-dash-affiliate"));
         hide($("int-dash-founder"));
         show($("int-entry"));
       }
@@ -1378,7 +1172,6 @@
       currentUser = null;
       idToken = null;
       setSelectedRole(null);
-      hide($("int-dash-affiliate"));
       hide($("int-dash-founder"));
       hide($("int-user-area"));
       show($("int-btn-google").parentNode);
@@ -1390,7 +1183,7 @@
         show($("int-auth"));
       } else {
         $("int-auth-title").textContent = "Sign in";
-        $("int-auth-desc").textContent = "Continue with your Google account to access the affiliate dashboard.";
+        $("int-auth-desc").textContent = "Continue with your Google account.";
         show($("int-entry"));
       }
     });
@@ -1402,13 +1195,8 @@
         setSelectedRole(card.dataset.role);
         hide($("int-entry"));
 
-        if (selectedRole === "founder") {
-          $("int-auth-title").textContent = "Founder sign in";
-          $("int-auth-desc").textContent = "Sign in with your authorized Google account to view the admin panel.";
-        } else {
-          $("int-auth-title").textContent = "Affiliate sign in";
-          $("int-auth-desc").textContent = "Sign in with Google to access your affiliate dashboard and referral link.";
-        }
+        $("int-auth-title").textContent = "Founder sign in";
+        $("int-auth-desc").textContent = "Sign in with your authorized Google account to view the admin panel.";
 
         show($("int-btn-google").parentNode);
         show($("int-auth"));
@@ -1429,173 +1217,15 @@
       setError("int-auth-error", "");
     });
 
-    /* ── Affiliate: Register ── */
-    $("int-reg-submit").addEventListener("click", async () => {
-      setError("int-reg-error", "");
-      const website = $("int-reg-website").value.trim();
-      const audience = $("int-reg-audience").value.trim();
-      const paypal = $("int-reg-paypal").value.trim();
-
-      if (!audience) {
-        setError("int-reg-error", "Please describe how you'll promote SuperCompress.");
-        return;
-      }
-
-      $("int-reg-submit").disabled = true;
-      $("int-reg-submit").textContent = "Creating…";
-
-      try {
-        const data = await apiFetch("/api/affiliates", {
-          method: "POST",
-          body: JSON.stringify({ action: "internal", website, audience, paypal_email: paypal, promote: audience }),
-        });
-
-        // Show dashboard
-        hide($("int-affiliate-register"));
-        show($("int-affiliate-loaded"));
-        renderAffiliateStats(data);
-        $("int-ref-url").textContent = data.referral_link;
-        $("int-aff-subtitle").textContent = "Your referral link is ready to share.";
-      } catch (err) {
-        if (err.message.includes("already registered")) {
-          // They're already registered, just reload dashboard
-          await loadAffiliateDashboard(true);
-        } else {
-          setError("int-reg-error", err.message);
-        }
-      } finally {
-        $("int-reg-submit").disabled = false;
-        $("int-reg-submit").textContent = "Generate my referral link";
-      }
-    });
-
-    /* ── Copy referral link ── */
-    $("int-ref-copy").addEventListener("click", async () => {
-      const text = $("int-ref-url").textContent;
-      try {
-        await navigator.clipboard.writeText(text);
-        $("int-ref-copy").textContent = "Copied!";
-        $("int-ref-copy").classList.add("copied");
-        setTimeout(() => {
-          $("int-ref-copy").textContent = "Copy link";
-          $("int-ref-copy").classList.remove("copied");
-        }, 2000);
-      } catch (_) {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
-        $("int-ref-copy").textContent = "Copied!";
-        setTimeout(() => {
-          $("int-ref-copy").textContent = "Copy link";
-        }, 2000);
-      }
-    });
-
-    /* ── Affiliate: Load dashboard ── */
-    async function loadAffiliateDashboard(alreadyAuthed) {
-      show($("int-dash-affiliate"));
-      hide($("int-dash-founder"));
-      hide($("int-affiliate-loaded"));
-      hide($("int-affiliate-register"));
-      show($("int-affiliate-loading"));
-
-      try {
-        const data = await apiFetch("/api/affiliates?view=me&t=" + Date.now());
-
-        if (data.registered === false || data.detail?.includes("Register first")) {
-          // Show register form
-          hide($("int-affiliate-loading"));
-          hide($("int-affiliate-loaded"));
-          show($("int-affiliate-register"));
-
-          const name = currentUser?.displayName || currentUser?.email?.split("@")[0] || "";
-          const email = currentUser?.email || "";
-
-          $("int-reg-name").value = name;
-          $("int-reg-email").value = email;
-          $("int-reg-slug-preview").textContent = slugify(name) || "affiliate";
-
-          // Live slug preview
-          $("int-reg-name").addEventListener("input", () => {
-            $("int-reg-slug-preview").textContent = slugify($("int-reg-name").value) || "affiliate";
-          });
-
-          return;
-        }
-
-        hide($("int-affiliate-loading"));
-        hide($("int-affiliate-register"));
-        show($("int-affiliate-loaded"));
-
-        renderAffiliateStats(data);
-      } catch (err) {
-        hide($("int-affiliate-loading"));
-        const msg = err.message.includes("No affiliate account") ? "Register to get started." : err.message;
-        // Show register form as fallback
-        hide($("int-affiliate-loaded"));
-        show($("int-affiliate-register"));
-
-        const name = currentUser?.displayName || currentUser?.email?.split("@")[0] || "";
-        const email = currentUser?.email || "";
-        $("int-reg-name").value = name;
-        $("int-reg-email").value = email;
-        $("int-reg-slug-preview").textContent = slugify(name) || "affiliate";
-      }
-    }
-
-    function renderAffiliateStats(data) {
-      const a = data.affiliate || {};
-      const s = data.stats || {};
-
-      $("int-ref-url").textContent = a.referral_link || "-";
-
-      $("int-stat-visits").textContent = fmtNum(s.total_visits);
-      $("int-stat-unique").textContent = fmtNum(s.unique_visitors);
-      $("int-stat-conversions").textContent = fmtNum(s.total_conversions);
-      $("int-stat-pending").textContent = fmtCurrency(s.pending_payout_cents);
-      $("int-stat-paid").textContent = fmtCurrency(s.paid_out_cents);
-      $("int-conv-count").textContent = s.total_conversions + " total";
-
-      // Recent conversions
-      const convList = $("int-conv-list");
-      const convs = s.recent_conversions || [];
-
-      if (!convs.length) {
-        convList.innerHTML = '<div class="int-empty">No conversions yet. Share your link to start earning.</div>';
-      } else {
-        convList.innerHTML = convs.map((c) => {
-          const status = String(c.status || "").replace(/[^a-z0-9_-]/gi, "") || "unknown";
-          return `
-          <div class="int-conv-item">
-            <span style="display:flex;align-items:center;gap:8px;">
-              <span class="int-conv-user">${esc(c.user_email) || "-"}</span>
-              <span class="int-status int-status--${status}">${esc(status)}</span>
-            </span>
-            <span style="display:flex;align-items:center;gap:12px;">
-              <span class="int-conv-amount">40% commission</span>
-              <span class="int-conv-date">${fmtDate(c.created_at)}</span>
-            </span>
-          </div>
-        `;
-        }).join("");
-      }
-    }
-
     /* ── Founder: Load admin dashboard ── */
     async function loadFounderDashboard() {
       show($("int-dash-founder"));
-      hide($("int-dash-affiliate"));
       show($("int-founder-loading"));
       hide($("int-founder-loaded"));
 
       try {
         const [data, usage] = await Promise.all([
-          apiFetch("/api/affiliates?view=admin&t=" + Date.now()),
+          apiFetch("/api/ambassadors?view=admin").catch((err) => ({ error: err.message })),
           apiFetch("/api/founder-usage?t=" + Date.now()).catch((err) => ({ ok: false, detail: err.message })),
         ]);
 
@@ -1610,34 +1240,7 @@
           $("fu-data-pill").textContent = usage?.detail || "Usage failed to load";
         }
 
-        const sum = data.summary || {};
-        $("int-admin-affiliates").textContent = fmtNum(sum.total_affiliates);
-        $("int-admin-visits").textContent = fmtNum(sum.total_visits);
-        $("int-admin-conversions").textContent = fmtNum(sum.total_conversions);
-        $("int-admin-pending").textContent = fmtCurrency(sum.pending_payout_cents);
-        $("int-admin-paid").textContent = fmtCurrency(sum.paid_out_cents);
-        $("int-admin-count").textContent = (data.affiliates || []).length;
-
-        const tbody = $("int-admin-tbody");
-        const affiliates = data.affiliates || [];
-
-        if (!affiliates.length) {
-          tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--text-dim)">No affiliates registered yet.</td></tr>';
-        } else {
-          tbody.innerHTML = affiliates.map((a) => `
-            <tr>
-              <td><strong>${esc(a.name)}</strong></td>
-              <td><code style="color:var(--brand);font-size:12px;">${esc(a.referral_slug)}</code></td>
-              <td>${esc(a.email)}</td>
-              <td>${fmtNum(a.stats.total_visits)}</td>
-              <td>${fmtNum(a.stats.unique_visitors)}</td>
-              <td style="color:var(--green);font-weight:500;">${fmtNum(a.stats.total_conversions)}</td>
-              <td style="color:var(--amber);">${fmtCurrency(a.stats.pending_payout_cents)}</td>
-              <td>${fmtCurrency(a.stats.paid_out_cents)}</td>
-              <td style="font-size:12px;">${fmtDate(a.created_at)}</td>
-            </tr>
-          `).join("");
-        }
+        renderAmbassadors(data);
       } catch (err) {
         hide($("int-founder-loading"));
         show($("int-founder-loaded"));
@@ -1650,7 +1253,81 @@
       }
     }
 
-    function esc(s) { return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+    function esc(s) { return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+
+    /* ── Founder: Ambassadors ── */
+    let ambassadors = [];
+
+    function renderAmbassadors(data) {
+      const tbody = $("int-amb-tbody");
+      if (data.error) {
+        tbody.innerHTML = `<tr><td colspan="9" class="int-empty">Couldn't load ambassadors: ${esc(data.error)}</td></tr>`;
+        return;
+      }
+      ambassadors = data.ambassadors || [];
+      const sum = (key) => ambassadors.reduce((t, a) => t + Number(a.stats?.[key] || 0), 0);
+      $("int-amb-active").textContent = ambassadors.filter((a) => a.status === "active").length;
+      $("int-amb-pending").textContent = ambassadors.filter((a) => a.status === "pending").length;
+      $("int-amb-paying").textContent = sum("paying");
+      $("int-amb-payable").textContent = fmtCurrency(sum("payable_cents"));
+      $("int-amb-paid").textContent = fmtCurrency(ambassadors.reduce((t, a) => t + a.paid_out_cents, 0));
+      $("int-amb-count").textContent = ambassadors.length;
+      if (!ambassadors.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="int-empty">No applications yet. Share supercompress.dev/ambassadors.</td></tr>';
+        return;
+      }
+      const btn = (act, label) => `<button type="button" class="int-signout-btn" data-amb-act="${act}">${label}</button>`;
+      tbody.innerHTML = ambassadors.map((a, i) => {
+        const s = a.stats;
+        const money = (v) => (s ? fmtCurrency(v) : a.status === "pending" ? "-" : "Stripe error");
+        const acts = a.status === "pending"
+          ? btn("activate", "Approve") + btn("decline", "Decline")
+          : a.status === "active"
+            ? btn("activate", "Save credits") + btn("pause", "Pause")
+            : btn("activate", "Resume");
+        return `<tr data-amb="${i}">
+          <td style="max-width:280px;white-space:normal"><strong>${esc(a.name || a.email || "Deleted account")}</strong><br>
+            ${esc(a.email)}<br><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.url.replace(/^https?:\/\/(www\.)?/, ""))}</a>
+            ${a.status === "pending" ? `<br><span style="color:var(--text-dim)">${esc(a.pitch)}</span>` : ""}</td>
+          <td><code>${esc(a.code)}</code><br><span class="int-status">${esc(a.status)}</span></td>
+          <td>${fmtNum(a.signups)}</td>
+          <td>${s ? `${s.trialing} / ${s.paying}` : "-"}</td>
+          <td>${money(s?.pending_cents)}</td>
+          <td>${money(s?.balance_cents)}</td>
+          <td>${fmtCurrency(a.paid_out_cents)}</td>
+          <td><input type="number" min="0" max="100000" step="1" value="${a.status === "pending" ? 100 : a.credits_m}" aria-label="Monthly credits for ${esc(a.code)}, in millions of tokens" style="width:90px;padding:6px"></td>
+          <td><div style="display:flex;gap:6px;flex-wrap:wrap">${acts}${s?.payable_cents > 0 ? btn("record_payout", "Record payout") : ""}</div></td>
+        </tr>`;
+      }).join("");
+    }
+
+    $("int-amb-tbody").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-amb-act]");
+      if (!button) return;
+      const row = button.closest("[data-amb]");
+      const a = ambassadors[Number(row.dataset.amb)];
+      const action = button.dataset.ambAct;
+      const body = { action, code: a.code };
+      if (action === "activate") body.credits_m = row.querySelector("input").value;
+      if (action === "decline" && !confirm(`Decline ${a.code}? This deletes the application.`)) return;
+      if (action === "pause" && !confirm(`Pause ${a.code}? Their free credits and new commission stop now.`)) return;
+      if (action === "record_payout") {
+        body.amount_cents = a.stats.payable_cents;
+        body.paid_before_cents = a.paid_out_cents;
+        if (!confirm(`Have you already sent ${fmtCurrency(body.amount_cents)} to ${a.payout_email} on PayPal? This only records it.`)) return;
+      }
+      button.disabled = true;
+      $("int-amb-msg").textContent = "Saving…";
+      try {
+        idToken = await currentUser.getIdToken();
+        await apiFetch("/api/ambassadors", { method: "POST", body: JSON.stringify(body) });
+        $("int-amb-msg").textContent = `Saved ${a.code}.`;
+        renderAmbassadors(await apiFetch("/api/ambassadors?view=admin"));
+      } catch (err) {
+        $("int-amb-msg").textContent = err.message;
+        button.disabled = false;
+      }
+    });
 
     /* ── Bootstrap ── */
     async function init() {
