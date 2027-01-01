@@ -47,12 +47,19 @@ function tokensFromUsd(usd) {
   return Math.round((n / CREDIT_RATE_USD_PER_M) * 10) / 10;
 }
 
-/** Attach the creator code from the landing link to the signed-in account (first touch wins). */
-async function claimCreatorRef(apiFetch, state) {
+/**
+ * Attach the creator code from the landing link to the signed-in account (first touch wins).
+ * Waits at most `waitMs` so a slow save never blocks sign-in; the cookie stays for a retry.
+ */
+export function claimCreatorRef(apiFetch, { waitMs = 1500 } = {}) {
+  return Promise.race([saveCreatorRef(apiFetch), new Promise((r) => setTimeout(r, waitMs))]);
+}
+
+async function saveCreatorRef(apiFetch) {
   const ref = window.SCAffiliate?.getRef?.();
   if (!ref) return;
   try {
-    const res = state?.ref ? state : await apiFetch("/api/account?op=onboarding-ref", {
+    const res = await apiFetch("/api/account?op=onboarding-ref", {
       method: "POST",
       body: JSON.stringify({ ref }),
     });
@@ -777,7 +784,6 @@ export function createOnboardingController({
       if (!(forceNew || forceOnboardQa)) return false;
       state = { needs_onboarding: true, actions: {}, links: {} };
     }
-    void claimCreatorRef(apiFetch, state);
 
     if (state?.needs_power_celebrate || forcePower) {
       if (phase === "gate") return "celebrate";
@@ -814,7 +820,7 @@ export function createOnboardingController({
       console.warn("onboarding status failed", err);
       state = { needs_onboarding: true, actions: {}, links: {} };
     }
-    await claimCreatorRef(apiFetch, state);
+    await claimCreatorRef(apiFetch);
 
     const shouldShow = evaluateShouldOnboard(state, { forceNew, forceOnboardQa });
     if (!shouldShow) {

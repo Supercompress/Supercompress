@@ -202,10 +202,10 @@ async function saveHeard(uid, source) {
   return statusPayload(claims);
 }
 
-/** Creator/affiliate code from a landing link: 2-40 chars, the same limit as affiliate slugs. */
+/** Creator/affiliate code from a landing link: 2-60 chars, the same rule as affiliate-track.js. */
 function normalizeRef(raw) {
   const s = String(raw || "").trim().toLowerCase();
-  return /^[a-z0-9][a-z0-9_-]{1,39}$/.test(s) ? s : null;
+  return /^[a-z0-9][a-z0-9_-]{1,59}$/.test(s) ? s : null;
 }
 
 /**

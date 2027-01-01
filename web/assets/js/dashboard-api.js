@@ -16,7 +16,7 @@ import {
   browserLocalPersistence,
   getAdditionalUserInfo,
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { createOnboardingController } from "./dashboard-onboarding.js?v=7";
+import { claimCreatorRef, createOnboardingController } from "./dashboard-onboarding.js?v=7";
 
 const API_BASE = window.SC_API_BASE || "";
 const SESSION_KEY = "sc_dash_session";
@@ -1054,6 +1054,8 @@ async function enterDashboard(user, { isNewUser = false } = {}) {
       email: user.email || "",
       displayName: user.displayName || user.email?.split("@")[0] || "User",
     });
+    // Before the OAuth and device-link paths: both can leave without reaching onboarding.
+    await claimCreatorRef(apiFetch);
     const connectCode = connectCodeFromUrl();
     const oauthParams = oauthAuthorizeFromUrl();
     let deviceLinked = false;

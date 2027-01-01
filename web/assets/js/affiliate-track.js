@@ -47,13 +47,18 @@
     return params.get(name);
   }
 
+  /** Keep in step with normalizeRef in api/_lib/onboarding.js. */
+  function isValidRef(ref) {
+    return /^[a-z0-9][a-z0-9_-]{1,59}$/.test(ref || "");
+  }
+
   /* ── Main tracking logic ── */
 
   function trackRef(refSlug) {
     if (!refSlug) return;
 
     // First touch wins: a later link never replaces an unclaimed one.
-    if (getCookie(COOKIE_NAME)) return;
+    if (isValidRef(getCookie(COOKIE_NAME))) return;
     setCookie(COOKIE_NAME, refSlug, COOKIE_DAYS);
 
     // Fire-and-forget: log this visit to the server
@@ -99,7 +104,7 @@
   if (refFromUrl) {
     // Sanitize: only allow alphanumeric, underscore, hyphen
     var clean = refFromUrl.replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
-    if (clean && clean.length >= 2 && clean.length <= 40) {
+    if (isValidRef(clean)) {
       trackRef(clean);
     }
   }
