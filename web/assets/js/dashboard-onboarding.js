@@ -374,7 +374,7 @@ export function createOnboardingController({
         <span class="sc-onboard-step-dot is-on"></span>
         <span class="sc-onboard-step-dot is-on"></span>
       </div>
-      <p class="sc-onboard-kicker">${sale ? `Black Friday · ${sale.percent_off}% off` : "Last step"}</p>
+      <p class="sc-onboard-kicker">${sale ? `${escapeHtml(sale.title || "Sale")} · ${sale.percent_off}% off` : "Last step"}</p>
       <h1 class="sc-onboard-title" id="sc-onboard-title">${trial ? `Try SuperCompress Pro free for ${days} days` : "Unlock SuperCompress Pro"}</h1>
       <p class="sc-onboard-lead">Your agent reads less noise and keeps what matters, like errors and failing tests.</p>
       <div class="sc-onboard-plan" role="group" aria-label="SuperCompress Pro">
