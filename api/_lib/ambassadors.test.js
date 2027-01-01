@@ -183,6 +183,18 @@ describe("earnings", () => {
     assert.equal((await run([{ paid: 1000, ageDays: 40, plan: "payg" }])).earned_cents, 0);
     assert.equal((await run([{ paid: 1000, ageDays: 40, uid: "maya-uid" }])).earned_cents, 0);
   });
+  it("covers each person's first 12 payments, even if they cancel and come back", async () => {
+    const year = Array.from({ length: 14 }, (_, i) => ({ uid: "fan", paid: 1000, ageDays: 40 + i * 30 }));
+    const e = await run(year);
+    assert.deepEqual([e.earned_cents, e.customers_paid, e.payments.length], [3600, 1, 12]);
+    assert.ok(e.payments.every((p) => p.paid_at <= NOW - 40 * DAY - 2 * 30 * DAY + 1), "the newest two are past the 12");
+    assert.equal((await run([...year, { uid: "other", paid: 1000, ageDays: 40 }])).earned_cents, 3900);
+  });
+  it("lists payments without saying who paid", async () => {
+    const { payments } = await run([{ paid: 1000, ageDays: 2 }, { paid: 1000, refunded: 1000, ageDays: 1 }]);
+    assert.deepEqual(payments.map((p) => Object.keys(p).sort()), [["cents", "paid_at", "ready_at"]]);
+    assert.equal(payments[0].ready_at - payments[0].paid_at, 30 * DAY);
+  });
   it("uses the invoice currency when the card was charged in another one", async () => {
     assert.equal((await run([{ paid: 1000, ageDays: 40, rate: 150 }])).earned_cents, 300);
   });
@@ -193,6 +205,30 @@ describe("earnings", () => {
     assert.equal((await run([{ paid: 1000, ageDays: 60 }, { paid: 1000, ageDays: 40 }, { paid: 1000, ageDays: 33 }], resumed)).earned_cents, 600);
     const e = await run([{ paid: 1000, refunded: 1000, ageDays: 60 }], { ...rec, paid: 300 });
     assert.deepEqual([e.balance_cents, e.payable_cents], [-300, 0]);
+  });
+});
+
+describe("first sale email", () => {
+  const sent = [];
+  const mail = require("./mail");
+  const invoice = { id: "in_1", amount_paid: 1000, parent: { subscription_details: { subscription: "sub_0" } } };
+  const stripeWith = (meta, count = 1) => ({
+    subscriptions: { retrieve: async () => ({ id: "sub_0", metadata: { plan_id: "sc_pro", user_id: "fan", sc_ref: "maya", ...meta } }) },
+    invoices: { list: () => (async function* () { for (let i = 0; i < count; i++) yield { amount_paid: 1000 }; yield { amount_paid: 0 }; })() },
+  });
+  it("goes to the ambassador once, for the first payment only", async () => {
+    mail.sendViaResend = async (m) => { sent.push(m); return { ok: true }; };
+    await amb.apply(person("maya-uid"), form);
+    assert.equal(await amb.notifyFirstSale(stripeWith(), invoice), null, "not approved yet");
+    await amb.activate("maya", 0);
+    await amb.notifyFirstSale(stripeWith(), invoice);
+    await amb.notifyFirstSale(stripeWith({}, 2), invoice);
+    await amb.notifyFirstSale(stripeWith({ user_id: "maya-uid" }), invoice);
+    await amb.notifyFirstSale(stripeWith({ sc_ref: "nobody" }), invoice);
+    await amb.notifyFirstSale(stripeWith(), { ...invoice, amount_paid: 0 });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, "maya-uid@example.com");
+    assert.match(sent[0].subject, /\$3\.00/);
   });
 });
 

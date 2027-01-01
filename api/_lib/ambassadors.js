@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * Ambassador program: a monthly compression allowance plus 30% of what referred
- * customers pay for Pro.
+ * Ambassador program: a monthly compression allowance plus 30% of each referred
+ * customer's first 12 monthly Pro payments.
  *
  * Durable without Firestore:
  *   amb_<code>         Firebase Auth stub user (no email, cannot sign in). Its uid reserves the
@@ -20,6 +20,7 @@
  */
 
 const COMMISSION_PCT = 30;
+const MAX_PAYMENTS = 12; // commission covers each customer's first 12 monthly Pro payments
 const HOLD_DAYS = 30; // refund window before a commission can be paid out
 const MAX_CREDITS_M = 100_000; // 100B tokens/month: a typo guard, not a policy
 const STUB_PREFIX = "amb_";
@@ -241,6 +242,7 @@ async function earnings(stripe, code, rec, now = nowSec()) {
   const subs = found.filter((s) => proPlan.isProSubscription(s) && s.metadata?.user_id !== rec.u);
   const out = { trialing: 0, paying: 0, customers_paid: 0, earned_cents: 0, pending_cents: 0 };
   const paidCustomers = new Set();
+  const byPerson = new Map(); // our user id, so cancelling and coming back doesn't restart the 12
   const chargesByCustomer = new Map();
   // ponytail: two Stripe calls per referred customer, in series. Batch this once an ambassador
   // brings in hundreds of customers.
@@ -259,19 +261,72 @@ async function earnings(stripe, code, rec, now = nowSec()) {
     for (const invoice of invoices) {
       if (!(invoice.amount_paid > 0)) continue;
       const hit = invoiceCommission(invoice, chargesByCustomer.get(customer));
-      if (!hit || (rec.e && hit.paidAt > rec.e)) continue;
-      if ((rec.g || []).some(([from, to]) => hit.paidAt > from && hit.paidAt <= to)) continue;
-      if (hit.cents > 0) paidCustomers.add(customer);
-      out.earned_cents += hit.cents;
-      if (hit.paidAt + HOLD_DAYS * 86400 > now) out.pending_cents += hit.cents;
+      if (!hit) continue;
+      const person = sub.metadata?.user_id || customer;
+      byPerson.set(person, [...(byPerson.get(person) || []), hit]);
     }
   }
+  const payments = [];
+  for (const [person, hits] of byPerson) {
+    hits.sort((a, b) => a.paidAt - b.paidAt);
+    for (const hit of hits.slice(0, MAX_PAYMENTS)) {
+      if (rec.e && hit.paidAt > rec.e) continue;
+      if ((rec.g || []).some(([from, to]) => hit.paidAt > from && hit.paidAt <= to)) continue;
+      if (!(hit.cents > 0)) continue;
+      paidCustomers.add(person);
+      out.earned_cents += hit.cents;
+      const readyAt = hit.paidAt + HOLD_DAYS * 86400;
+      if (readyAt > now) out.pending_cents += hit.cents;
+      payments.push({ paid_at: hit.paidAt, ready_at: readyAt, cents: hit.cents });
+    }
+  }
+  // Newest first, with nothing that identifies the customer.
+  out.payments = payments.sort((a, b) => b.paid_at - a.paid_at).slice(0, 24);
   out.customers_paid = paidCustomers.size;
   out.paid_out_cents = Number(rec.paid) || 0;
   // A refund after a payout makes this negative; it carries over against the next commissions.
   out.balance_cents = out.earned_cents - out.pending_cents - out.paid_out_cents;
   out.payable_cents = Math.max(0, out.balance_cents);
   return out;
+}
+
+/** The active ambassador a Pro subscription should pay, as { uid, code }, or null. */
+async function ownerOfSale(sub) {
+  const code = normalizeCode(sub.metadata?.sc_ref);
+  const rec = code ? await loadRecord(code) : null;
+  return rec?.s === "active" && rec.u !== sub.metadata?.user_id ? { uid: rec.u, code } : null;
+}
+
+/** Email the ambassador when a customer they referred pays for the first time. */
+async function notifyFirstSale(stripe, invoice) {
+  const subId = idOf(invoice.parent?.subscription_details?.subscription || invoice.subscription);
+  if (!subId || !(invoice.amount_paid > 0)) return null;
+  const sub = await stripe.subscriptions.retrieve(subId);
+  if (!require("./pro-plan").isProSubscription(sub)) return null;
+  const owner = await ownerOfSale(sub);
+  if (!owner) return null;
+  const paid = await collect(stripe.invoices.list({ subscription: subId, status: "paid", limit: 100 }));
+  if (paid.filter((i) => i.amount_paid > 0).length > 1) return null;
+  const { email } = await auth().getUser(owner.uid);
+  if (!email) return null;
+  const base = Math.min(invoice.amount_paid, invoice.total_excluding_tax ?? invoice.amount_paid);
+  const share = `$${(Math.floor((base * COMMISSION_PCT) / 100) / 100).toFixed(2)}`;
+  return require("./mail").sendViaResend({
+    to: email,
+    subject: `You earned ${share} from a new customer`,
+    text: `Hey,
+
+Someone signed up through your link and just paid for Pro. ${share} of that is yours.
+
+It's ready to pay out after the ${HOLD_DAYS}-day refund window. You keep earning ${COMMISSION_PCT}% of their first ${MAX_PAYMENTS} monthly payments.
+
+See it here: ${SITE}/ambassadors
+
+Thank you for sharing it.
+
+Arjun`,
+    idempotencyKey: `ambassador-first-sale-${invoice.id}`,
+  });
 }
 
 /** Record a payout already sent by hand. paid_before guards against a double click. */
@@ -341,6 +396,7 @@ async function listAll(stripe) {
 module.exports = {
   COMMISSION_PCT,
   HOLD_DAYS,
+  MAX_PAYMENTS,
   ambassadorTokens,
   normalizeCode,
   normalizeUrl,
@@ -353,6 +409,7 @@ module.exports = {
   pause,
   decline,
   earnings,
+  notifyFirstSale,
   recordPayout,
   listAll,
 };

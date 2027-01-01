@@ -69,6 +69,22 @@
 </main>
 <script src="/assets/js/affiliate-track.js?v=2"></script>
 <script>
+// Opened through an ambassador's link: say who earns from it.
+(function () {
+  var m = location.pathname.match(/^\/c\/([a-z0-9][a-z0-9_-]{2,39})\/?$/i);
+  if (!m) return;
+  var code = m[1].toLowerCase();
+  fetch("/api/ambassadors?code=" + encodeURIComponent(code)).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d.active) return;
+    var p = document.createElement("p");
+    p.className = "muted";
+    p.id = "via";
+    p.textContent = "You're here through " + code + "'s link. They earn a commission if you later pay for Pro. Your price is the same.";
+    document.querySelector("main > p").after(p);
+  }).catch(function () {});
+})();
+</script>
+<script>
 (function () {
   document.querySelectorAll(".cmd button").forEach(function (b) {
     b.addEventListener("click", function () {

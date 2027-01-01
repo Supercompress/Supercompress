@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>SuperCompress Ambassador Program: 30% recurring commission</title>
-  <meta name="description" content="The affiliate program for people who make things about AI coding agents. Earn 30% of every Pro payment for as long as the customer pays, plus free credits every month." />
+  <title>SuperCompress Ambassador Program: 30% recurring commission for 12 months</title>
+  <meta name="description" content="The affiliate program for people who make things about AI coding agents. Earn 30% of each customer's first 12 months of Pro, plus free credits every month." />
   <link rel="canonical" href="https://www.supercompress.dev/ambassadors" />
   <meta property="og:title" content="Become a SuperCompress ambassador" />
-  <meta property="og:description" content="Free credits every month, and 30% of every Pro payment from people who sign up through your link." />
+  <meta property="og:description" content="Free credits every month, and 30% of the first 12 months of Pro from people who sign up through your link." />
   <meta property="og:url" content="https://www.supercompress.dev/ambassadors" />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="https://www.supercompress.dev/assets/img/og-ambassadors.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Share SuperCompress. Keep 30% of every Pro payment." />
+  <meta property="og:image:alt" content="Share SuperCompress. Keep 30% for a year." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="theme-color" content="#f7f5f2" />
   <link rel="icon" href="/assets/img/favicon-chevron.svg?v=3" type="image/svg+xml" />
@@ -26,7 +26,7 @@
    "@id": "https://www.supercompress.dev/ambassadors",
    "url": "https://www.supercompress.dev/ambassadors",
    "name": "SuperCompress Ambassador Program",
-   "description": "30% of every Pro payment for as long as the customer pays, plus free credits every month.",
+   "description": "30% of each customer's first 12 months of Pro, plus free credits every month.",
    "isPartOf": {
     "@type": "WebSite",
     "name": "SuperCompress",
@@ -59,7 +59,7 @@
      "name": "How much do SuperCompress ambassadors earn?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "30% of every Pro payment from customers who sign up through your link, for as long as they keep paying. Pro is $10 a month, so each customer paying full price earns you $3 a month."
+      "text": "30% of each customer's first 12 monthly Pro payments. Pro is $10 a month, so each customer paying full price earns you $3 a month, or $36 if they stay the year."
      }
     },
     {
@@ -167,6 +167,9 @@
     .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 24px 0; }
     .stats dt { color: #4b5567; font-size: 14px; }
     .stats dd { margin: 2px 0 0; font-size: 30px; line-height: 1.2; letter-spacing: -.045em; color: #0f1729; font-variant-numeric: tabular-nums; }
+    .pays { width: 100%; border-collapse: collapse; margin: 10px 0 28px; font-variant-numeric: tabular-nums; }
+    .pays th { text-align: left; font-weight: 400; font-size: 14px; color: #4b5567; padding: 8px 8px 8px 0; }
+    .pays td { border-top: 1px solid #e8e4dd; padding: 10px 8px 10px 0; font-size: 15px; }
     .kit { border: 1px solid #e8e4dd; border-radius: 8px; padding: 14px; }
     .kit p { white-space: pre-line; font-size: 15px; margin-bottom: 12px; overflow-wrap: anywhere; }
     .terms { max-width: 760px; }
@@ -196,14 +199,14 @@
   <main>
     <div class="hero" id="pitch">
       <div>
-        <h1>Share SuperCompress. Keep <span class="dither" data-dither="30%">30%</span> of every Pro payment.</h1>
-        <p>Ambassadors get free credits every month to use SuperCompress themselves, plus a link that pays 30% for as long as the people who sign up through it keep paying.</p>
+        <h1>Share SuperCompress. Keep <span class="dither" data-dither="30%">30%</span> for a year.</h1>
+        <p>Ambassadors get free credits every month to use SuperCompress themselves, plus a link that pays 30% of every Pro payment for each customer's first 12 months.</p>
         <a class="btn" href="#join">Apply to join</a>
       </div>
       <div class="card calc">
         <p class="muted">You'd earn each month</p>
         <p class="big" id="calc-out">$75</p>
-        <p class="muted">30% of Pro at $10 a month</p>
+        <p class="muted">30% of Pro at $10 a month, for each customer's first 12 months</p>
         <canvas id="calc-bar" aria-hidden="true"></canvas>
         <label class="muted" for="calc-in">People paying for Pro <b id="calc-n">25</b></label>
         <input id="calc-in" type="range" min="1" max="200" value="25" />
@@ -213,7 +216,7 @@
     <section id="perks" style="padding-top:0">
       <div class="perks">
         <div><h3>Free credits every month</h3><p class="muted">Compressed tokens on your own account, renewed each month. We set the amount with you when we approve you.</p></div>
-        <div><h3>30% of Pro payments</h3><p class="muted">Every month, for as long as the customer stays. Discounted months pay 30% of the discounted price.</p></div>
+        <div><h3>30% of Pro payments</h3><p class="muted">$3 a month for each customer paying full price, for their first 12 months. Discounted months pay 30% of the discounted price.</p></div>
         <div><h3>Your own short link</h3><p class="muted">supercompress.dev/c/yourname. It remembers people for 30 days and is short enough to say out loud.</p></div>
       </div>
     </section>
@@ -278,6 +281,9 @@
               <div><dt>On free trial</dt><dd id="s-trialing"></dd></div>
               <div><dt>Free credits a month</dt><dd id="s-credits"></dd></div>
             </dl>
+            <h3>Payments</h3>
+            <p class="muted" id="pay-none" style="margin:6px 0 24px">Nothing yet. When someone you sent pays for Pro, it shows here and we email you.</p>
+            <table class="pays" id="pays" hidden><thead><tr><th>Customer paid</th><th>You earn</th><th>Refund window ends</th></tr></thead><tbody></tbody></table>
             <form id="payout">
               <div class="field" style="margin:0">
                 <label for="p-email">PayPal email for payouts</label>
@@ -287,6 +293,10 @@
             <h3 style="margin-top:28px">Words you can use</h3>
             <p class="muted" style="margin:6px 0 14px">Change them to sound like you. Keep the line that says you get paid.</p>
             <div id="kit" class="stack"></div>
+            <h3 style="margin-top:28px">An image with your link</h3>
+            <p class="muted" style="margin:6px 0 14px">Square, 1080 by 1080. It already says you earn a commission.</p>
+            <canvas id="share" width="1080" height="1080" role="img" aria-label="Share image with your link" style="display:block;width:100%;max-width:340px;border:1px solid #e8e4dd;border-radius:12px"></canvas>
+            <button class="btn alt small" id="share-save" type="button" style="margin-top:12px">Download image</button>
           </div>
 
           <p class="error" id="error" role="alert"></p>
@@ -298,7 +308,7 @@
       <h2>Questions</h2>
       <dl>
         <dt>How much do SuperCompress ambassadors earn?</dt>
-        <dd>30% of every Pro payment from customers who sign up through your link, for as long as they keep paying. Pro is $10 a month, so each customer paying full price earns you $3 a month.</dd>
+        <dd>30% of each customer's first 12 monthly Pro payments. Pro is $10 a month, so each customer paying full price earns you $3 a month, or $36 if they stay the year.</dd>
         <dt>Do I need a minimum number of followers?</dt>
         <dd>No. We look at what you make and whether developers use it. A small newsletter or a good tutorial channel is fine.</dd>
         <dt>How long does the referral link last?</dt>
@@ -307,6 +317,8 @@
         <dd>Once a month by PayPal. Each payment is held for 30 days first, in case the customer asks for a refund.</dd>
         <dt>What are the free monthly credits?</dt>
         <dd>Compressed tokens on your own SuperCompress account, so you can use what you talk about. We agree the amount with you when we approve you, and it renews each month.</dd>
+        <dt>I joined the old affiliate program. What happens now?</dt>
+        <dd>This program replaces it. Email <a href="mailto:support@supercompress.dev">support@supercompress.dev</a> from the address you signed up with, tell us who you sent and roughly when, and we'll sort out what you're owed.</dd>
         <dt>What does SuperCompress do?</dt>
         <dd>It shortens the long logs, diffs and tool output that fill up coding agents such as Claude Code, Cursor and Codex. It keeps the original lines that answer your question and drops the rest.</dd>
       </dl>
@@ -316,7 +328,7 @@
       <h2>Program terms</h2>
       <dl>
         <dt>What you earn on</dt>
-        <dd>30% of SuperCompress Pro payments, after discounts, refunds and tax, from new customers whose account is linked to your code. Prepaid credit top-ups don't earn commission.</dd>
+        <dd>30% of each new customer's first 12 monthly SuperCompress Pro payments, after discounts, refunds and tax, when their account is linked to your code. If they cancel and come back, the count carries on. Prepaid credit top-ups don't earn commission.</dd>
         <dt>Who counts</dt>
         <dd>Someone who opens your link and creates a new account within 30 days in the same browser. If they opened another ambassador's link first, that one counts. Your own accounts don't count.</dd>
         <dt>When you're paid</dt>
@@ -374,6 +386,6 @@
   input.addEventListener("input", paint); window.addEventListener("resize", paint); paint();
 })();
 </script>
-<script type="module" src="/assets/js/ambassadors-page.js?v=1"></script>
+<script type="module" src="/assets/js/ambassadors-page.js?v=2"></script>
 </body>
 </html>

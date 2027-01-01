@@ -1,6 +1,7 @@
 /**
- * Ambassador program API. Every call needs a Firebase sign-in.
+ * Ambassador program API. Every call needs a Firebase sign-in, except ?code.
  *
+ * GET  /api/ambassadors?code=maya    { active }: does this link earn someone a commission?
  * GET  /api/ambassadors              the signed-in person's application, link and earnings
  * GET  /api/ambassadors?view=admin   every ambassador (founder)
  * POST { action: "apply", code, url, pitch, payout_email }
@@ -9,7 +10,7 @@
  * POST { action: "pause" | "decline", code }     (founder)
  * POST { action: "record_payout", code, amount_cents, paid_before_cents }   (founder)
  */
-const { json, readBody, checkRateLimit } = require("./_lib/http");
+const { json, readBody, checkRateLimit, clientIp } = require("./_lib/http");
 const { verifyUser, initFirebaseAdmin } = require("./_lib/auth");
 const { isFounderUser, FOUNDER_EMAILS } = require("./_lib/founder");
 const amb = require("./_lib/ambassadors");
@@ -18,7 +19,7 @@ const EARNINGS_CACHE_MS = 5 * 60 * 1000;
 const earningsCache = new Map();
 
 async function myView(owner) {
-  const terms = { commission_pct: amb.COMMISSION_PCT, hold_days: amb.HOLD_DAYS };
+  const terms = { commission_pct: amb.COMMISSION_PCT, hold_days: amb.HOLD_DAYS, max_payments: amb.MAX_PAYMENTS };
   const code = owner.customClaims?.sc_amb?.c;
   const rec = code ? await amb.loadRecord(code) : null;
   if (!rec) return { ambassador: null, terms };
@@ -71,7 +72,7 @@ async function founderAction(action, body) {
 
 You're in. Your link is ${result.link}
 
-You earn ${amb.COMMISSION_PCT}% of every Pro payment from people who sign up through it, for as long as they pay.
+You earn ${amb.COMMISSION_PCT}% of every Pro payment from people who sign up through it, for their first ${amb.MAX_PAYMENTS} months of Pro. We'll email you when you get a new customer.
 
 ${credits}Your earnings and payout details are here: https://www.supercompress.dev/ambassadors
 
@@ -97,6 +98,15 @@ module.exports = async (req, res) => {
     return json(res, 405, { detail: "Method not allowed", allow: "GET, POST" });
   }
   try {
+    if (req.method === "GET" && req.query?.code) {
+      if (!checkRateLimit(`ambassador-code:${clientIp(req)}`, 30).allowed) {
+        return json(res, 429, { detail: "Too many requests. Try again in a minute." });
+      }
+      if (!initFirebaseAdmin()) return json(res, 200, { active: false });
+      const code = amb.normalizeCode(String(req.query.code));
+      const rec = code ? await amb.loadRecord(code) : null;
+      return json(res, 200, { active: rec?.s === "active" });
+    }
     const user = await verifyUser(req);
     if (!checkRateLimit(`ambassadors:${user.uid}`, 60).allowed) {
       return json(res, 429, { detail: "Too many requests. Try again in a minute." });

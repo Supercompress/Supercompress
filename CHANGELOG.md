@@ -14,7 +14,7 @@ Public page: https://www.supercompress.dev/changelog
 ## [Unreleased]
 
 ### Added
-- **Ambassador program** at `/ambassadors`: a monthly compression allowance and 30% of Pro payments from customers who sign up through a `/c/<code>` link. Replaces the 40% affiliate program; `/affiliates` and `/affiliate-creator-kit` redirect there. A guide at `/disclose-affiliate-links` covers how to say you get paid.
+- **Ambassador program** at `/ambassadors`: a monthly compression allowance and 30% of each customer's first 12 monthly Pro payments when they sign up through a `/c/<code>` link. Ambassadors see each payment and get an email on a customer's first one. Replaces the 40% affiliate program; `/affiliates` and `/affiliate-creator-kit` redirect there. A guide at `/disclose-affiliate-links` covers how to say you get paid.
 
 ### Fixed (API + hosted MCP)
 - **No more silent over-compression on queryless requests.** With no `query`, or a filler ask such as "Summarize this context.", `/api/v1/compress` used query-anchored extraction with nothing to anchor on and could return about 20 tokens of an 11,000-token page. Those requests now use dump mode, which keeps about half the input, and the response says so in `notice` and `query_mode: "dump"`.

@@ -223,6 +223,12 @@ module.exports = async (req, res) => {
         }
         break;
       }
+      case "invoice.paid": {
+        await require("./_lib/ambassadors")
+          .notifyFirstSale(stripe, event.data.object)
+          .catch((err) => console.warn("ambassador sale mail skipped:", err.message || err));
+        break;
+      }
       case "payment_intent.succeeded": {
         // Auto-recharge credits balance when charged off-session (idempotent via PI id in credited list)
         const pi = event.data.object;

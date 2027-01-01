@@ -39,6 +39,64 @@ function renderKit(link) {
   }));
 }
 
+const day = (sec) => new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+function renderPayments(payments) {
+  $("pays").hidden = !payments?.length;
+  $("pay-none").hidden = !payments || payments.length > 0;
+  $("pays").tBodies[0].replaceChildren(...(payments || []).map((p) => {
+    const row = document.createElement("tr");
+    for (const text of [day(p.paid_at), usd(p.cents), day(p.ready_at)]) {
+      row.insertCell().textContent = text;
+    }
+    return row;
+  }));
+}
+
+/** Square share image: what the product does, the person's link, and that they're paid. */
+async function renderShare(link) {
+  const c = $("share"), x = c.getContext("2d"), blue = "#0566ff";
+  const logo = new Image();
+  logo.src = "/assets/img/logo-chevrons.png";
+  await Promise.all([logo.decode().catch(() => {}), document.fonts.load("400 90px Geist"), document.fonts.load("500 90px Geist")]);
+  x.fillStyle = "#f7f5f2";
+  x.fillRect(0, 0, 1080, 1080);
+  // Dithered wash rising from the bottom edge.
+  const B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  x.fillStyle = "#0566ff38";
+  for (let j = 0; j < 216; j++) for (let i = 0; i < 216; i++) {
+    const v = (j / 216 - 0.62) * 1.5 + 0.12 * Math.sin(i * 0.045) + 0.08 * Math.sin(i * 0.02 + j * 0.05);
+    if (v > (B[(j % 4) * 4 + (i % 4)] + 0.5) / 16) x.fillRect(i * 5, j * 5, 4, 4);
+  }
+  x.fillStyle = "#000";
+  x.textBaseline = "alphabetic";
+  if (logo.naturalWidth) x.drawImage(logo, 90, 92, 52, 52);
+  x.font = "500 38px Geist";
+  x.fillText("SuperCompress", 160, 131);
+  x.letterSpacing = "-2.5px";
+  x.font = "400 104px Geist";
+  x.fillText("Your coding agent", 86, 330);
+  x.fillText("reads too much.", 86, 446);
+  x.letterSpacing = "0px";
+  x.fillStyle = "#4b5567";
+  x.font = "400 42px Geist";
+  x.fillText("Cut long logs and diffs down to the lines", 90, 546);
+  x.fillText("that matter. Kept word for word.", 90, 602);
+  x.fillStyle = blue;
+  x.beginPath();
+  x.roundRect(90, 700, 900, 140, 20);
+  x.fill();
+  x.fillStyle = "#fff";
+  let size = 56;
+  do { x.font = `500 ${size}px Geist`; size -= 2; } while (x.measureText(link).width > 820);
+  x.textAlign = "center";
+  x.fillText(link, 540, 770 + size * 0.36);
+  x.textAlign = "left";
+  x.fillStyle = "#0f1729";
+  x.font = "400 36px Geist";
+  x.fillText("I earn a commission if you sign up through this.", 90, 910);
+}
+
 function view(name) {
   for (const id of VIEWS) $(id).hidden = id !== name;
   // Once someone has applied, the sales pitch is noise: lead with their own account.
@@ -80,6 +138,8 @@ function render({ ambassador, stats }) {
   $("acc-link").textContent = short;
   $("copy").dataset.link = ambassador.link;
   renderKit(short);
+  renderShare(short);
+  renderPayments(stats?.payments);
   $("p-email").value = ambassador.payout_email;
   $("stats").hidden = !stats;
   $("stats-error").textContent = stats ? "" : "We couldn't load your earnings. Refresh in a minute.";
@@ -139,6 +199,14 @@ $("payout").addEventListener("submit", (event) => {
     setTimeout(() => { button.textContent = "Save"; }, 1500);
   });
 });
+
+$("share-save").addEventListener("click", () => $("share").toBlob((blob) => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "supercompress-link.png";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}));
 
 $("copy").addEventListener("click", () => copyText($("copy"), $("copy").dataset.link, "Copy link"));
 

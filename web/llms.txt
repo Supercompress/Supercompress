@@ -52,7 +52,7 @@ The response includes `compressed_text`, `original_tokens` and `kept_tokens`. Ho
 
 ## Ambassador program
 
-- [SuperCompress Ambassador Program](https://www.supercompress.dev/ambassadors): 30% of every Pro payment for as long as the referred customer pays, plus free monthly credits. Application required, no follower minimum. 30-day referral window, monthly PayPal payouts after a 30-day hold. Prepaid credit top-ups do not earn commission.
+- [SuperCompress Ambassador Program](https://www.supercompress.dev/ambassadors): 30% of each referred customer's first 12 monthly Pro payments, plus free monthly credits. Application required, no follower minimum. 30-day referral window, monthly PayPal payouts after a 30-day hold. Prepaid credit top-ups do not earn commission.
 - [How to disclose affiliate links](https://www.supercompress.dev/disclose-affiliate-links): plain wording and placement for videos, posts, newsletters, blogs and READMEs, based on 16 CFR Part 255.
 
 ## Integrations
