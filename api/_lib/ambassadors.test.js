@@ -101,13 +101,45 @@ describe("applications", () => {
     assert.equal((await amb.apply(person("first"), form)).status, "pending");
   });
 
-  it("declining frees the code", async () => {
+  it("declining lets that person apply again but never hands their code to someone else", async () => {
     await amb.apply(person("first"), form);
     await amb.decline("maya");
     assert.equal(claims("first").sc_amb, undefined);
-    assert.equal((await amb.apply(person("second"), form)).status, "pending");
+    assert.deepEqual(await amb.listAll(fakeStripe([])), []);
+    await assert.rejects(amb.activate("maya", 1), { status: 409 });
+    await assert.rejects(amb.apply(person("second"), form), { status: 409 });
+    assert.equal((await amb.apply(await fakeAuth.getUser("first"), form)).status, "pending");
     await amb.activate("maya", 1);
     await assert.rejects(amb.decline("maya"), { status: 409 });
+  });
+
+  it("keeps one application when two are sent at once", async () => {
+    const owner = structuredClone(person("first"));
+    await amb.apply(owner, form);
+    await assert.rejects(amb.apply(owner, { ...form, code: "other" }), { status: 409 }); // stale read
+    assert.equal(claims("first").sc_amb.c, "maya");
+    assert.deepEqual((await amb.listAll(fakeStripe([]))).map((r) => r.code), ["maya"]);
+  });
+
+  it("can pause again after a half-finished pause, and after the account is deleted", async () => {
+    await amb.apply(person("first"), form);
+    await amb.activate("maya", 5);
+    const write = fakeAuth.setCustomUserClaims;
+    fakeAuth.setCustomUserClaims = async (uid, c) => {
+      if (uid === "amb_maya") throw new Error("offline");
+      return write(uid, c);
+    };
+    await assert.rejects(amb.pause("maya"));
+    fakeAuth.setCustomUserClaims = write;
+    assert.equal(freeAllowance(claims("first")), 0, "credits stop first");
+    users.delete("first");
+    assert.equal((await amb.pause("maya")).status, "paused");
+  });
+
+  it("remembers every pause within the claims cap", async () => {
+    await amb.apply(person("first"), { ...form, pitch: "x".repeat(400), url: `https://example.com/${"a".repeat(135)}` });
+    for (let i = 0; i < 12; i++) { await amb.activate("maya", 5); await amb.pause("maya"); }
+    assert.equal((await amb.loadRecord("maya")).g.length, 11);
   });
 
   it("rejects bad input and fits long text in any script under the claims cap", async () => {
@@ -157,6 +189,8 @@ describe("earnings", () => {
   it("stops at the pause date and carries a refund after payout forward", async () => {
     const paused = { ...rec, s: "paused", e: NOW - 50 * DAY };
     assert.equal((await run([{ paid: 1000, ageDays: 60 }, { paid: 1000, ageDays: 40 }], paused)).earned_cents, 300);
+    const resumed = { ...rec, g: [[NOW - 50 * DAY, NOW - 35 * DAY]] };
+    assert.equal((await run([{ paid: 1000, ageDays: 60 }, { paid: 1000, ageDays: 40 }, { paid: 1000, ageDays: 33 }], resumed)).earned_cents, 600);
     const e = await run([{ paid: 1000, refunded: 1000, ageDays: 60 }], { ...rec, paid: 300 });
     assert.deepEqual([e.balance_cents, e.payable_cents], [-300, 0]);
   });

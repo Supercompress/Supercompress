@@ -95,10 +95,13 @@ function render({ ambassador, stats }) {
 }
 
 async function load() {
+  const user = currentUser;
   showError("");
   try {
-    render(await api());
+    const data = await api();
+    if (user === currentUser) render(data);
   } catch (err) {
+    if (user !== currentUser) return; // signed out or switched account while this was loading
     view(null);
     showError(err.message);
   }
@@ -120,8 +123,10 @@ async function withButton(form, run) {
 $("apply").addEventListener("submit", (event) => {
   event.preventDefault();
   withButton(event.target, async () => {
-    const fields = Object.fromEntries(new FormData(event.target));
-    render(await api({ action: "apply", ...fields }));
+    const user = currentUser;
+    const data = await api({ action: "apply", ...Object.fromEntries(new FormData(event.target)) });
+    if (user !== currentUser) return;
+    render(data);
     $("join").scrollIntoView();
   });
 });

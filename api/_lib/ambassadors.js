@@ -31,6 +31,9 @@ function fail(status, detail) {
 
 const auth = () => require("firebase-admin").auth();
 const patchClaims = (uid, mutator) => require("./billing-ledger").patchUserClaims(uid, mutator);
+const ignoreDeleted = (err) => {
+  if (err.code !== "auth/user-not-found") throw err; // the person deleted their account
+};
 const nowSec = () => Math.floor(Date.now() / 1000);
 const stubUid = (code) => STUB_PREFIX + code;
 
@@ -112,16 +115,32 @@ async function apply(owner, body = {}) {
   await patchClaims(stubUid(code), (live) => {
     const rec = live.sc_amb_rec;
     taken = Boolean(rec && rec.u !== owner.uid);
-    if (rec) return live;
+    if (taken || (rec && rec.s !== "declined")) return live;
     return {
       ...live,
       sc_amb_rec: { u: owner.uid, s: "pending", t: nowSec(), w: url, p: pitch, y: payout, paid: 0 },
     };
   });
   if (taken) throw fail(409, "That code is taken. Try another one.");
-  await patchClaims(owner.uid, (live) => ({ ...live, sc_amb: live.sc_amb?.c ? live.sc_amb : { c: code } }));
+  let other = null;
+  await patchClaims(owner.uid, (live) => {
+    other = live.sc_amb?.c && live.sc_amb.c !== code ? live.sc_amb.c : null;
+    return { ...live, sc_amb: live.sc_amb?.c ? live.sc_amb : { c: code } };
+  });
+  if (other) {
+    // Two applications raced and the other one won.
+    await retire(code);
+    throw fail(409, `You already applied with the code "${other}".`);
+  }
   return publicRecord(code, await loadRecord(code));
 }
+
+/**
+ * Close an application but keep the code reserved for the person who used it. Accounts they
+ * referred still carry it in sc_ref, so a new owner would be paid for someone else's customers.
+ */
+const retire = (code) =>
+  patchClaims(stubUid(code), (live) => ({ ...live, sc_amb_rec: { ...live.sc_amb_rec, s: "declined" } }));
 
 async function setPayoutEmail(owner, raw) {
   const code = owner.customClaims?.sc_amb?.c;
@@ -146,9 +165,16 @@ async function activate(rawCode, rawCredits) {
     throw fail(400, `Monthly credits must be a whole number of millions, 0 to ${MAX_CREDITS_M}.`);
   }
   const { code, rec } = await requireRecord(rawCode);
+  if (rec.s === "declined") throw fail(409, "This application was declined. They can apply again.");
   await patchClaims(stubUid(code), (live) => {
     const { e, ...prev } = live.sc_amb_rec;
-    return { ...live, sc_amb_rec: { ...prev, s: "active", m: credits } };
+    const next = { ...prev, s: "active", m: credits };
+    if (e) {
+      // Payments made while paused stay unpaid after resuming.
+      next.g = [...(prev.g || []), [e, nowSec()]];
+      delete next.p; // the pitch is no longer needed, and claims cap at 1000 bytes
+    }
+    return { ...live, sc_amb_rec: next };
   });
   await patchClaims(rec.u, (live) => ({ ...live, sc_amb: { c: code, m: credits } }));
   return { ...publicRecord(code, await loadRecord(code)), uid: rec.u, newly_approved: rec.s === "pending" };
@@ -158,25 +184,24 @@ async function activate(rawCode, rawCredits) {
 async function pause(rawCode) {
   const { code, rec } = await requireRecord(rawCode);
   if (rec.s !== "active") throw fail(409, "Only an active ambassador can be paused.");
+  // Credits go first: if the second write fails they still show as active, so pausing again works.
+  await patchClaims(rec.u, (live) => ({ ...live, sc_amb: { c: code } })).catch(ignoreDeleted);
   await patchClaims(stubUid(code), (live) => ({
     ...live,
     sc_amb_rec: { ...live.sc_amb_rec, s: "paused", e: live.sc_amb_rec.e || nowSec() },
   }));
-  await patchClaims(rec.u, (live) => ({ ...live, sc_amb: { c: code } }));
   return publicRecord(code, await loadRecord(code));
 }
 
-/** Remove a pending application: frees the code and lets the person apply again. */
+/** Turn down a pending application. The person can apply again, with the same code or another. */
 async function decline(rawCode) {
   const { code, rec } = await requireRecord(rawCode);
   if (rec.s !== "pending") throw fail(409, "Only a pending application can be declined.");
   await patchClaims(rec.u, (live) => {
     const { sc_amb, ...rest } = live;
     return sc_amb?.c === code ? rest : live;
-  }).catch((err) => {
-    if (err.code !== "auth/user-not-found") throw err; // account deleted since applying
-  });
-  await auth().deleteUser(stubUid(code));
+  }).catch(ignoreDeleted);
+  await retire(code);
   return { code, status: "declined" };
 }
 
@@ -235,6 +260,7 @@ async function earnings(stripe, code, rec, now = nowSec()) {
       if (!(invoice.amount_paid > 0)) continue;
       const hit = invoiceCommission(invoice, chargesByCustomer.get(customer));
       if (!hit || (rec.e && hit.paidAt > rec.e)) continue;
+      if ((rec.g || []).some(([from, to]) => hit.paidAt > from && hit.paidAt <= to)) continue;
       if (hit.cents > 0) paidCustomers.add(customer);
       out.earned_cents += hit.cents;
       if (hit.paidAt + HOLD_DAYS * 86400 > now) out.pending_cents += hit.cents;
@@ -253,7 +279,7 @@ async function recordPayout(stripe, rawCode, amountCents, paidBeforeCents) {
   const { code, rec } = await requireRecord(rawCode);
   const amount = Number(amountCents);
   if (!Number.isInteger(amount) || amount <= 0) throw fail(400, "Payout must be a positive amount in cents.");
-  if (rec.s === "pending") throw fail(409, "Approve this ambassador first.");
+  if (rec.s === "pending" || rec.s === "declined") throw fail(409, "Approve this ambassador first.");
   const { payable_cents } = await earnings(stripe, code, rec);
   if (amount > payable_cents) throw fail(409, `Only $${(payable_cents / 100).toFixed(2)} is payable right now.`);
   let stale = false;
@@ -278,6 +304,7 @@ async function listAll(stripe) {
     for (const u of page.users) {
       const claims = u.customClaims || {};
       if (u.uid.startsWith(STUB_PREFIX) && claims.sc_amb_rec) {
+        if (claims.sc_amb_rec.s === "declined") continue;
         records.push({ code: u.uid.slice(STUB_PREFIX.length), rec: claims.sc_amb_rec });
         continue;
       }
