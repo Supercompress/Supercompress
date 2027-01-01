@@ -42,6 +42,8 @@ function envTrim(name, fallback) {
 /** Free monthly allowance: 1M tokens. PAYG: $0.10 / 1M after that.
  *  Raising the rate is apply-pricing-30c.sh, and only after an explicit approval. */
 const FREE_TOKENS_PER_MONTH = 1_000_000;
+/** Free tier for someone who signed up through an ambassador's link, until claim sc_ref_b (unix seconds). */
+const REFERRED_FREE_TOKENS = 5_000_000;
 const USD_PER_MILLION = 0.1;
 const TOKENS_PER_BILLING_UNIT = 1_000_000; // 1M tokens @ $0.10
 const DEFAULT_CREDIT_LIMIT_USD = 10;
@@ -57,6 +59,7 @@ function onboardBonusTokens() {
  *   Pro (trial or paid)            → Pro included tokens (trial: smaller trial allowance)
  *   post-paywall account, no Pro   → 0 (hard paywall: start the free trial)
  *   everyone else (grandfathered)  → 1M free
+ *   came from an ambassador's link → 5M free for the first 30 days, then 1M
  *   active ambassador              → their monthly grant, on top of any of the above
  */
 function freeAllowance(claims = {}) {
@@ -65,7 +68,8 @@ function freeAllowance(claims = {}) {
   const included = pro.proIncludedTokens(claims);
   if (included != null) return included + granted;
   if (pro.requiresProTrial(claims)) return granted;
-  return FREE_TOKENS_PER_MONTH + granted;
+  const referred = Number(claims.sc_ref_b) > Date.now() / 1000;
+  return (referred ? REFERRED_FREE_TOKENS : FREE_TOKENS_PER_MONTH) + granted;
 }
 
 /**

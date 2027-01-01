@@ -8,9 +8,9 @@ let currentUser = null;
 
 /** Starter copy. Each one says the sharer is paid, next to the link. */
 const KIT = [
-  (link) => `My coding agent kept filling up on test logs and diffs. SuperCompress cuts them down to the lines that answer my question, and keeps those lines word for word.\n\n${link}\n(I earn a commission if you sign up through this.)`,
+  (link) => `My coding agent kept filling up on test logs and diffs. SuperCompress cuts them down to the lines that answer my question, and keeps those lines word for word.\n\nSign up here and you get 5M free tokens a month for 30 days instead of 1M: ${link}\n(I earn a commission if you sign up through this.)`,
   (link) => `Free thing worth installing if you use Claude Code: SuperCompress shows your 5-hour and weekly limits in the status line. No account needed for that part.\n\n${link}\n(I'm a SuperCompress ambassador and earn a commission on paid plans.)`,
-  (link) => `To say in a video, before you show it: "I'm a SuperCompress ambassador, so I earn a commission if you sign up with my link, ${link}."`,
+  (link) => `To say in a video, before you show it: "I'm a SuperCompress ambassador, so I earn a commission if you pay for it through my link. You get 5M free tokens a month for 30 days. That's ${link}."`,
 ];
 
 async function copyText(button, text, label) {
@@ -93,8 +93,9 @@ async function renderShare(link) {
   x.fillText(link, 540, 770 + size * 0.36);
   x.textAlign = "left";
   x.fillStyle = "#0f1729";
-  x.font = "400 36px Geist";
-  x.fillText("I earn a commission if you sign up through this.", 90, 910);
+  x.font = "400 34px Geist";
+  x.fillText("New accounts get 5M free tokens a month for 30 days.", 90, 906);
+  x.fillText("I earn a commission if you sign up through this.", 90, 956);
 }
 
 function view(name) {

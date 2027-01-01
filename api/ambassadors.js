@@ -74,6 +74,8 @@ You're in. Your link is ${result.link}
 
 You earn ${amb.COMMISSION_PCT}% of every Pro payment from people who sign up through it, for their first ${amb.MAX_PAYMENTS} months of Pro. We'll email you when you get a new customer.
 
+They get something too: 5M free tokens a month for their first 30 days, instead of 1M.
+
 ${credits}Your earnings and payout details are here: https://www.supercompress.dev/ambassadors
 
 One rule: whenever you share it, say you get paid. You can paste this next to the link:
@@ -103,9 +105,7 @@ module.exports = async (req, res) => {
         return json(res, 429, { detail: "Too many requests. Try again in a minute." });
       }
       if (!initFirebaseAdmin()) return json(res, 200, { active: false });
-      const code = amb.normalizeCode(String(req.query.code));
-      const rec = code ? await amb.loadRecord(code) : null;
-      return json(res, 200, { active: rec?.s === "active" });
+      return json(res, 200, { active: await amb.isActive(String(req.query.code)) });
     }
     const user = await verifyUser(req);
     if (!checkRateLimit(`ambassadors:${user.uid}`, 60).allowed) {

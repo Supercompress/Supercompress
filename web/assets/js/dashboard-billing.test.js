@@ -228,7 +228,9 @@ test("released copy and structured data use 1M, retaining history and incidental
   for (const entry of fs.readdirSync(root, { recursive: true })) {
     if (!entry.endsWith(".html") || entry === "changelog.html") continue;
     const html = fs.readFileSync(path.join(root, entry), "utf8");
-    assert.doesNotMatch(html, /launch promo|5M (?:free|hosted|tokens)|free (?:tier of )?5M|5,000,000 tokens|earn free tokens/i, entry);
+    // The ambassador offer is real (stripe.js REFERRED_FREE_TOKENS), but only worded with its 30-day limit.
+    const copy = html.replace(/5M free tokens a month for (?:its|their) first 30 days/g, "");
+    assert.doesNotMatch(copy, /launch promo|5M (?:free|hosted|tokens)|free (?:tier of )?5M|5,000,000 tokens|earn free tokens/i, entry);
     for (const match of html.matchAll(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
       assert.doesNotThrow(() => JSON.parse(match[1]), entry);
     }

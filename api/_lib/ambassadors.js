@@ -11,6 +11,7 @@
  *                      m is only present while the ambassador is active (stripe.js freeAllowance).
  *   sc_ref             on a referred account (onboarding.js saveRef), copied to the Pro
  *                      subscription's metadata at checkout (billing.js).
+ *   sc_ref_b           on a referred account: when its bigger free tier ends (stripe.js freeAllowance).
  *
  * Earnings are always derived from Stripe (paid Pro invoices minus refunds), never stored, so a
  * replayed or dropped webhook cannot change them. Only the amount already paid out is recorded.
@@ -79,6 +80,11 @@ async function loadRecord(code) {
     if (err.code === "auth/user-not-found") return null;
     throw err;
   }
+}
+
+async function isActive(rawCode) {
+  const code = normalizeCode(rawCode);
+  return Boolean(code) && (await loadRecord(code))?.s === "active";
 }
 
 function publicRecord(code, rec) {
@@ -402,6 +408,7 @@ module.exports = {
   normalizeUrl,
   clipBytes,
   loadRecord,
+  isActive,
   publicRecord,
   apply,
   setPayoutEmail,

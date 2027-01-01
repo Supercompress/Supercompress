@@ -202,6 +202,8 @@ async function saveHeard(uid, source) {
   return statusPayload(claims);
 }
 
+const REFERRED_BONUS_DAYS = 30;
+
 /** Creator/affiliate code from a landing link: 2-60 chars, the same rule as affiliate-track.js. */
 function normalizeRef(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -225,8 +227,15 @@ async function saveRef(uid, raw, owner) {
     return { ...statusPayload(live, owner), ref_ineligible: true };
   }
   if (live.sc_ref) return statusPayload(live, owner);
+  // People who come through an active ambassador's link get a bigger free tier to start with.
+  const referred = await require("./ambassadors").isActive(ref).catch((err) => {
+    console.warn("referral bonus skipped:", err.message || err);
+    return false;
+  });
   const claims = await mergeOnboardingClaims(uid, (c) => {
-    if (!c.sc_ref) c.sc_ref = ref;
+    if (c.sc_ref) return c;
+    c.sc_ref = ref;
+    if (referred) c.sc_ref_b = Math.floor(Date.now() / 1000) + REFERRED_BONUS_DAYS * 86400;
     return c;
   });
   return statusPayload(claims, owner);

@@ -164,6 +164,30 @@ describe("allowance", () => {
   });
 });
 
+describe("people who use a link", () => {
+  const { saveRef } = require("./onboarding");
+  const join = async (uid, code) => {
+    users.set(uid, { uid, email: `${uid}@example.com`, customClaims: {}, metadata: { creationTime: new Date().toISOString() } });
+    await saveRef(uid, code, await fakeAuth.getUser(uid));
+    return claims(uid);
+  };
+  it("get 5M free for 30 days from an active ambassador, then 1M", async () => {
+    await amb.apply(person("maya-uid"), form);
+    assert.equal(freeAllowance(await join("early", "maya")), 1_000_000, "not approved yet");
+    await amb.activate("maya", 0);
+    const fan = await join("fan", "maya");
+    assert.equal(fan.sc_ref, "maya");
+    assert.equal(freeAllowance(fan), 5_000_000);
+    assert.ok(Math.abs(fan.sc_ref_b - NOW - 30 * DAY) < 60);
+    assert.equal(freeAllowance({ ...fan, sc_ref_b: NOW - 1 }), 1_000_000);
+    assert.equal(freeAllowance({ ...fan, sc_pro: "active", sc_pro_end: NOW + DAY }), 100_000_000, "Pro is unchanged");
+    const other = await join("other", "someone");
+    assert.deepEqual([other.sc_ref, other.sc_ref_b], ["someone", undefined]);
+    await amb.pause("maya");
+    assert.equal(freeAllowance(await join("late", "maya")), 1_000_000);
+  });
+});
+
 describe("earnings", () => {
   const rec = { u: "maya-uid", s: "active", paid: 0 };
   const run = (sales, r = rec) => amb.earnings(fakeStripe(sales), "maya", r);
