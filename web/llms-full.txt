@@ -234,7 +234,7 @@ Call SuperCompress right before the model call, on the parts that grow: retrieve
 
 ## Plans and billing
 
-- New accounts start with a 7-day free trial (card required), then Pro at $10/mo. See the Terms of Service: https://www.supercompress.dev/terms#billing.
+- Every account gets 1M free tokens a month, no card needed. Pro is $10/mo with 100M tokens and a 7-day free trial. See the Terms of Service: https://www.supercompress.dev/terms#billing.
 - Usage past your plan is billed through prepaid credits in the dashboard. Current plans are shown in the dashboard.
 - There are no seat plans. Usage is metered per account and shown per agent in the dashboard.
 

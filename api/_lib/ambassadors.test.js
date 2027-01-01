@@ -131,7 +131,7 @@ describe("applications", () => {
     };
     await assert.rejects(amb.pause("maya"));
     fakeAuth.setCustomUserClaims = write;
-    assert.equal(freeAllowance(claims("first")), 0, "credits stop first");
+    assert.equal(amb.ambassadorTokens(claims("first")), 0, "credits stop first");
     users.delete("first");
     assert.equal((await amb.pause("maya")).status, "paused");
   });

@@ -1309,7 +1309,7 @@
       const action = button.dataset.ambAct;
       const body = { action, code: a.code };
       if (action === "activate") body.credits_m = row.querySelector("input").value;
-      if (action === "decline" && !confirm(`Decline ${a.code}? This deletes the application.`)) return;
+      if (action === "decline" && !confirm(`Decline ${a.code}? They can apply again. The code stays reserved for them.`)) return;
       if (action === "pause" && !confirm(`Pause ${a.code}? Their free credits and new commission stop now.`)) return;
       if (action === "record_payout") {
         body.amount_cents = a.stats.payable_cents;

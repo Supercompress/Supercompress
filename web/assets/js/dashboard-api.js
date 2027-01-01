@@ -16,7 +16,7 @@ import {
   browserLocalPersistence,
   getAdditionalUserInfo,
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { claimCreatorRef, createOnboardingController } from "./dashboard-onboarding.js?v=7";
+import { claimCreatorRef, createOnboardingController } from "./dashboard-onboarding.js?v=8";
 
 const API_BASE = window.SC_API_BASE || "";
 const SESSION_KEY = "sc_dash_session";
@@ -2640,14 +2640,14 @@ async function initFirebaseAuth() {
       const title = $("auth-title");
       const subtitle = $("auth-subtitle");
       const label = document.querySelector(".dash-auth-card .dash-section-label");
-      if (label) label.textContent = authTab === "signup" ? "7-day free trial" : "Welcome back";
+      if (label) label.textContent = authTab === "signup" ? "Free to start" : "Welcome back";
       if (title) {
         title.textContent = authTab === "signup" ? "Get your API key" : "Log in";
       }
       if (subtitle) {
         subtitle.textContent =
           authTab === "signup"
-            ? "7-day free trial, then $10/mo. Card required, cancel anytime. Google sign-up takes one click."
+            ? "1M free tokens a month, no card. Google sign-up takes one click."
             : "Sign in to manage API keys, usage, and billing.";
       }
       document.querySelectorAll(".dash-auth-tab").forEach((t) => {
