@@ -1210,7 +1210,7 @@ function renderProCard(sub) {
   return `
     <div class="dash-pro-card${sub.trial_required ? " dash-pro-card--required" : ""}" ${sub.trial_required ? 'role="alert"' : ""}>
       <div class="dash-pro-card-copy">
-        <div class="dash-pro-card-kicker">${sale ? `Black Friday · ${sale.percent_off}% off Pro` : "SuperCompress Pro"}</div>
+        <div class="dash-pro-card-kicker">${sale ? `${escapeHtml(sale.title || "Sale")} · ${sale.percent_off}% off Pro` : "SuperCompress Pro"}</div>
         <h2>${trial ? `Try Pro free for ${offer.trial_days} days` : "Upgrade to Pro"}</h2>
         <p>${includedM}M compressed tokens a month for every agent you run. ${trial ? "$0 today, then " : ""}${price}. Renews automatically, cancel anytime.${sale ? ` Ends ${escapeHtml(proSaleEnd(sale.ends_at))}.` : ""}</p>
       </div>
