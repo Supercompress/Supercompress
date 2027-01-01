@@ -41,7 +41,31 @@ const SALE_DEFAULTS = Object.freeze({
   starts_at: "2026-11-29T08:00:00Z",
   ends_at: "2026-12-06T08:00:00Z",
   name: "Black Friday · 1B tokens: 60% off Pro for 3 months",
+  title: "Black Friday",
 });
+
+// Midnight PT Wed Jan 6 2027 → midnight PT Wed Jan 13 2027 (end of Tue Jan 12).
+const NEW_YEAR_SALE = Object.freeze({
+  id: "ny50",
+  coupon_id: "SC_NY50_3MO",
+  percent_off: 50,
+  months: 3,
+  starts_at: "2027-01-06T08:00:00Z",
+  ends_at: "2027-01-13T08:00:00Z",
+  name: "New Year: 50% off Pro for 3 months",
+  title: "New Year",
+});
+
+// Oldest first. The live sale is the one whose window holds now, else the next upcoming,
+// else the most recent. SC_PRO_SALE_START/END override the chosen sale's window.
+const SALES = Object.freeze([SALE_DEFAULTS, NEW_YEAR_SALE]);
+
+function pickSale(t) {
+  const live = SALES.find((s) => t >= Date.parse(s.starts_at) && t < Date.parse(s.ends_at));
+  if (live) return live;
+  const next = SALES.find((s) => t < Date.parse(s.starts_at));
+  return next || SALES[SALES.length - 1];
+}
 
 function env(name, fallback, source = process.env) {
   const v = source[name];
@@ -54,19 +78,20 @@ function nowMs(now) {
   return Date.now();
 }
 
-function saleConfig(source = process.env) {
+function saleConfig(source = process.env, now) {
+  const base = pickSale(nowMs(now));
   return {
-    ...SALE_DEFAULTS,
-    starts_at: env("SC_PRO_SALE_START", SALE_DEFAULTS.starts_at, source),
-    ends_at: env("SC_PRO_SALE_END", SALE_DEFAULTS.ends_at, source),
+    ...base,
+    starts_at: env("SC_PRO_SALE_START", base.starts_at, source),
+    ends_at: env("SC_PRO_SALE_END", base.ends_at, source),
     enabled: env("SC_PRO_SALE", "1", source) !== "0",
   };
 }
 
 /** The sale as the site and Checkout should see it right now. */
 function saleState(now, source = process.env) {
-  const cfg = saleConfig(source);
   const t = nowMs(now);
+  const cfg = saleConfig(source, t);
   const start = Date.parse(cfg.starts_at);
   const end = Date.parse(cfg.ends_at);
   const active = cfg.enabled && Number.isFinite(start) && Number.isFinite(end) && t >= start && t < end;
@@ -82,6 +107,7 @@ function saleState(now, source = process.env) {
     starts_at: cfg.starts_at,
     ends_at: cfg.ends_at,
     coupon_id: cfg.coupon_id,
+    title: cfg.title,
     label: `${cfg.percent_off}% off Pro for ${cfg.months} months`,
   };
 }
@@ -250,7 +276,7 @@ async function ensureSaleCoupon(stripe, sale) {
   }
   const coupon = await stripe.coupons.create({
     id: sale.coupon_id,
-    name: "Black Friday · 60% off Pro",
+    name: `${sale.title || "Sale"} · ${sale.percent_off}% off Pro`,
     percent_off: sale.percent_off,
     duration: "repeating",
     duration_in_months: sale.months,
